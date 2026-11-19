@@ -865,6 +865,84 @@ namespace AGXUnityTesting.Runtime
     private const string FixedScalarLayout = "{\"size\":8,\"fields\":{\"value\":{\"field_type\":3,\"size\":8,\"offset\":0}}}";
     private const string FixedVectorLayout = "{\"size\":8,\"fields\":{\"x\":{\"field_type\":3,\"size\":4,\"offset\":0},\"y\":{\"field_type\":3,\"size\":4,\"offset\":4}}}";
 
+    [Test, Category( "Native" )]
+    public void StagedArrayCopiesCallerDataAndSnapshotsTrackChangingExtents()
+    {
+      using var controls = new openplx.ControlInterface( null );
+      controls.add_controls_from_json( Controls( FlexibleLayout ) );
+      ConfigureNested( controls, true );
+      controls.prepare_controls();
+      using var heap = new openplx.HeapControlInterface( controls );
+      using var initial = heap.PrepareWrite( "values", 0 );
+      var writer = new SignalTransfer<Pair[]>( initial, false );
+      var reader = new SignalTransfer<Pair[]>( initial, true );
+      reader.CaptureSnapshot( initial );
+      Assert.That( reader.ReadSnapshot(), Is.Empty );
+
+      foreach ( var count in new[] { 3, 1, 0, 2 } ) {
+        var value = new Pair[count];
+        if ( count > 0 )
+          value[0].x = 42.0f;
+        var bytes = new byte[writer.Stage( value )];
+        if ( count > 0 )
+          value[0].x = -1.0f;
+        writer.CopyStagedBytes( bytes, bytes.Length );
+        using ( var current = heap.PrepareWrite( "values", bytes.Length ) ) {
+          ((IStagedInput)writer).ResizeAndValidate( current, bytes, bytes.Length );
+          current.CopyBufferFrom( bytes, 0, bytes.Length );
+          reader.CaptureSnapshot( current );
+        }
+        // The managed snapshot must survive preparing another native packet.
+        using var empty = heap.PrepareWrite( "values", 0 );
+        Assert.That( reader.Read( empty ), Is.Empty );
+        var destination = new Pair[4];
+        Assert.That( reader.ReadSnapshotInto( destination ), Is.EqualTo( count ) );
+        Assert.That( destination[0].x, Is.EqualTo( count > 0 ? 42.0f : 0.0f ) );
+      }
+
+      // This detached control has no native handler. The resized packet must
+      // reach dispatch, then restore the original layout and clear the queue.
+      using var step = new SignalStepIO( heap );
+      using var control = controls.lookup_detached_control( 1 );
+      step.QueueInput( 1, writer, new Pair[3] );
+      Assert.That( Assert.Throws<InvalidOperationException>( () => step.DispatchInputs() ).Message,
+                   Does.Contain( "failed to dispatch" ) );
+      using var restored = control.get_marshalling();
+      Assert.That( restored.get_buffer_size(), Is.Zero );
+      Assert.DoesNotThrow( () => step.DispatchInputs() );
+    }
+
+    [Test, Category( "Native" )]
+    public void ArrayInputBindingResolvesTheRelativeNameAndKeepsSizedPreparation()
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( FlexibleLayout ) );
+        ConfigureNested( control, true );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) ) {
+          var binding = new SignalArrayInput( heap, "signal-wrapper-test" );
+          Assert.That( binding.Name, Is.EqualTo( "values" ) );
+          Assert.Throws<InvalidOperationException>( () => new SignalArrayInput( heap, "missing" ) );
+          using ( var initial = binding.Prepare( 0 ) ) {
+            var writer = new SignalTransfer<Pair[]>( initial, false );
+            var reader = new SignalTransfer<Pair[]>( initial, true );
+            foreach ( var count in new[] { 2, 1, 0, 3 } ) {
+              var values = new Pair[ count ];
+              if ( count > 0 )
+                values[ count - 1 ].y = count + 0.5f;
+              using ( var prepared = binding.Prepare( writer.WriteCapacity( values ) ) ) {
+                writer.Write( prepared, values );
+                var actual = reader.Read( prepared );
+                Assert.That( actual.Length, Is.EqualTo( count ) );
+                if ( count > 0 )
+                  Assert.That( actual[ count - 1 ].y, Is.EqualTo( count + 0.5f ) );
+              }
+            }
+          }
+        }
+      }
+    }
+
     [TestCase( false ), TestCase( true ), Category( "Native" )]
     public void FixedTransfersReuseLayoutWithoutPerTransferMetadataAllocations( bool vector )
     {
@@ -1009,7 +1087,8 @@ namespace AGXUnityTesting.Runtime
             reader = new SignalTransfer<Pair[]>( initial, true );
           }
           var values = new[] { new Pair { x = 1, y = 2 }, new Pair { x = 3, y = 5 } };
-          using ( var marshalling = writer.PrepareArrayWrite( heap, "signal-wrapper-test", values ) ) {
+          var inputBinding = new SignalArrayInput( heap, "signal-wrapper-test" );
+          using ( var marshalling = inputBinding.Prepare( writer.WriteCapacity( values ) ) ) {
             writer.Write( marshalling, values );
             var bytes = marshalling.CopyBuffer();
             Assert.That( BitConverter.ToSingle( bytes, 12 ), Is.EqualTo( 5 ) );

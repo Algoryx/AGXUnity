@@ -60,6 +60,138 @@ namespace AGXUnityTesting.Runtime
       return path;
     }
 
+    [Test, Explicit( "Measures cached output keys and array-input names." ), Category( "Native" ), Category( "Performance" )]
+    public void MeasureCachedControlLookups()
+    {
+      TestContext.WriteLine( RunLookupCaches( Path.Combine( Path.GetTempPath(), "AGXUnitySignalBenchmarks", DateTime.UtcNow.ToString( "yyyyMMdd_HHmmss" ) ) ) );
+    }
+
+    public static string RunLookupCaches( string outputDirectory )
+    {
+      Directory.CreateDirectory( outputDirectory );
+      WriteComparisonEnvironment( outputDirectory );
+      var path = Path.Combine( outputDirectory, "lookups.csv" );
+      using ( var csv = new StreamWriter( path ) ) {
+        csv.WriteLine( "case,channels,sample,operations,wall_ns_per_op,process_cpu_ns_per_op,managed_bytes_per_op,sweep_us" );
+        foreach ( var count in new[] { 1, 64, 256 } ) {
+          CompareKeys( csv, "double", count, "Physics.Signals.AngularVelocity1D", i => 1.25 + i, v => v );
+          CompareKeys( csv, "Vector3", count, "Physics3D.Signals.LinearVelocity3D", i => new UnityEngine.Vector3( 1 + i, 2, 3 ), v => v.x + v.y + v.z );
+        }
+        // This isolates name resolution and sized buffer preparation; it does
+        // not include array mapping/copying or dispatch to a native input handler.
+        using ( var controls = new openplx.ControlInterface( null ) ) {
+          controls.add_controls_from_json( "{\"controls\":[{\"key\":1,\"name\":\"values\",\"uuid\":\"array-input\",\"control_type\":\"input\",\"model_type\":\"Values\",\"marshalling_key\":\"Values\"}],\"marshalling\":{\"Values\":{\"size\":8,\"fields\":{\"value\":{\"field_type\":3,\"size\":8,\"offset\":0}}}}}" );
+          controls.prepare_controls();
+          using ( var heap = new openplx.HeapControlInterface( controls ) ) {
+            var binding = new SignalArrayInput( heap, "array-input" );
+            foreach ( var cached in new[] { false, true } )
+              MeasureOperation( csv, cached ? "array_prepare_cached_name" : "array_prepare_resolve_name", 1, batches => {
+                for ( int i = 0; i < batches; ++i ) {
+                  if ( cached ) {
+                    using ( var prepared = binding.Prepare( 8 ) ) { }
+                  }
+                  else {
+                    using ( var currentControls = heap.get_control_interface() )
+                    using ( var input = currentControls.lookup_detached_control( currentControls.lookup_control_key_from_uuid( "array-input" ) ) )
+                    using ( var prepared = heap.PrepareWrite( input.get_name(), 8 ) ) { }
+                  }
+                }
+              } );
+          }
+        }
+      }
+      return path;
+    }
+
+    private static void CompareKeys<T>( StreamWriter csv, string name, int count, string signal, Func<int, T> value, Func<T, double> sum )
+    {
+      using ( var fixture = new Fixture<T>( count, signal, value, sum, null ) )
+        foreach ( var keyed in count == 64 ? new[] { true, false } : new[] { false, true } ) {
+          MeasureOperation( csv, name + ( keyed ? "_cached_key" : "_uuid_lookup" ), count, fixture.Batch( true, true, true, 1, keyed ),
+            () => fixture.Checksum = 0,
+            operations => Assert.That( fixture.Checksum, Is.EqualTo( fixture.ExpectedSum * ( operations / count ) ).Within( Math.Abs( fixture.ExpectedSum * ( operations / count ) ) * 1e-9 + 1e-6 ) ) );
+        }
+    }
+
+    private static void WriteComparisonEnvironment( string outputDirectory )
+    {
+      File.WriteAllText( Path.Combine( outputDirectory, "environment.txt" ),
+        $"UTC: {DateTime.UtcNow:O}\nRuntime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}\n" +
+        $"OS: {System.Runtime.InteropServices.RuntimeInformation.OSDescription}\nArchitecture: {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}\n" +
+        $"Samples: {Samples}; target seconds/sample: {TargetSampleSeconds}; warmup operations: {WarmupOperations}\n" +
+        "Wall time: Stopwatch. CPU time: total process CPU (including GC/background threads).\n" +
+        "Allocations: calling managed thread only; native allocations are unmeasured.\n" +
+        "UUID and key variants both use cached layouts and fetch native values on each call.\n" +
+        "Batch variants include one Refresh per sweep followed by the indicated number of snapshot reads.\n" +
+        "Array preparation isolates name resolution and sized preparation; it excludes data copying and flush.\n" +
+        "Setup, compilation, warmup, calibration and logging are excluded from samples.\n" +
+        "Each source has inherited controls in addition to the explicit input/output pair; setup prints their counts.\n" +
+        "The standalone harness excludes Unity endpoint-lifetime checks and physics/rendering costs.\n" );
+    }
+
+    [Test, Explicit( "Compares individual reads with explicit batch snapshots." ), Category( "Native" ), Category( "Performance" )]
+    public void MeasureExplicitBatchReads()
+    {
+      TestContext.WriteLine( RunBatchReads( Path.Combine( Path.GetTempPath(), "AGXUnitySignalBenchmarks", DateTime.UtcNow.ToString( "yyyyMMdd_HHmmss" ) ) ) );
+    }
+
+    public static string RunBatchReads( string outputDirectory )
+    {
+      Directory.CreateDirectory( outputDirectory );
+      WriteComparisonEnvironment( outputDirectory );
+      var path = Path.Combine( outputDirectory, "batches.csv" );
+      using ( var csv = new StreamWriter( path ) ) {
+        csv.WriteLine( "type,channels,path,reads_per_channel,calls_per_sweep,sample,operations,wall_ns_per_op,process_cpu_ns_per_op,managed_bytes_per_op,sweep_us" );
+        foreach ( var count in new[] { 1, 64, 256 } ) {
+          CompareBatches( csv, "double", count, "Physics.Signals.AngularVelocity1D", i => 1.25 + i, v => v );
+          CompareBatches( csv, "Vector3", count, "Physics3D.Signals.LinearVelocity3D", i => new UnityEngine.Vector3( 1 + i, 2, 3 ), v => v.x + v.y + v.z );
+        }
+      }
+      return path;
+    }
+
+    private static void CompareBatches<T>( StreamWriter csv, string name, int count, string signal, Func<int, T> value, Func<T, double> sum )
+    {
+      using ( var fixture = new Fixture<T>( count, signal, value, sum, null ) )
+        foreach ( var repeats in new[] { 1, 8 } )
+          foreach ( var mode in count == 64 ? new[] { "batch", "key", "uuid" } : new[] { "uuid", "key", "batch" } ) {
+            var read = mode == "batch" ? fixture.SnapshotBatch( repeats ) : fixture.Batch( true, true, true, repeats, mode == "key" );
+            MeasureOperation( csv, $"{name},{count},{mode},{repeats}", count * repeats, read,
+              () => fixture.Checksum = 0,
+              operations => Assert.That( fixture.Checksum, Is.EqualTo( fixture.ExpectedSum * ( operations / count ) ).Within( Math.Abs( fixture.ExpectedSum * ( operations / count ) ) * 1e-9 + 1e-6 ) ) );
+          }
+    }
+
+    private static void MeasureOperation( StreamWriter csv, string name, int perBatch, Action<int> batch,
+                                          Action beforeSample = null, Action<long> validateSample = null )
+    {
+      var warmup = Math.Max( 1, ( WarmupOperations + perBatch - 1 ) / perBatch );
+      batch( warmup );
+      var calibration = Stopwatch.GetTimestamp();
+      batch( warmup );
+      var seconds = ( Stopwatch.GetTimestamp() - calibration ) / (double)Stopwatch.Frequency;
+      var batches = (int)Math.Min( int.MaxValue / perBatch, Math.Max( warmup, Math.Ceiling( warmup * TargetSampleSeconds / Math.Max( seconds, 1e-6 ) ) ) );
+      var operations = (long)batches * perBatch;
+      using ( var process = Process.GetCurrentProcess() ) {
+        var ignoredCpu = process.TotalProcessorTime;
+        GC.GetAllocatedBytesForCurrentThread();
+        for ( int sample = 0; sample < Samples; ++sample ) {
+          beforeSample?.Invoke();
+          var cpuStart = process.TotalProcessorTime;
+          var allocationStart = GC.GetAllocatedBytesForCurrentThread();
+          var start = Stopwatch.GetTimestamp();
+          batch( batches );
+          var elapsed = Stopwatch.GetTimestamp() - start;
+          var allocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart;
+          var cpu = process.TotalProcessorTime - cpuStart;
+          var wallNs = elapsed * ( 1e9 / Stopwatch.Frequency ) / operations;
+          csv.WriteLine( FormattableString.Invariant( $"{name},{perBatch},{sample},{operations},{wallNs:F3},{cpu.TotalMilliseconds * 1e6 / operations:F3},{allocated / (double)operations:F3},{wallNs * perBatch / 1000:F3}" ) );
+          validateSample?.Invoke( operations );
+        }
+      }
+      csv.Flush();
+    }
+
     private static void RunType<T>( StreamWriter csv, string name, int count, string signal, Func<int, T> value, Func<T, double> sum, Action<T> dispose = null )
     {
       Console.WriteLine( $"Signal benchmark: {name}, {count} channels" );
@@ -139,6 +271,7 @@ namespace AGXUnityTesting.Runtime
     {
       private sealed class Channel
       {
+        public uint Key;
         public Input Input;
         public Output Output;
         public T Value;
@@ -207,6 +340,7 @@ namespace AGXUnityTesting.Runtime
             };
             if ( channel.Value is IDisposable ownedValue )
               m_owned.Add( ownedValue );
+            channel.Key = SignalControlLookup.OutputKey( m_heap, channel.Output );
             using ( var prepared = m_heap.prepare_write( channel.Input ) ) {
               channel.Writer = new SignalTransfer<T>( prepared, false );
               channel.OldWriter = new RebuildingTransfer<T>( prepared, false );
@@ -230,7 +364,7 @@ namespace AGXUnityTesting.Runtime
         catch { Dispose(); throw; }
       }
 
-      public Action<int> Batch( bool heap, bool cached, bool read, int repeats )
+      public Action<int> Batch( bool heap, bool cached, bool read, int repeats, bool keyed = false )
       {
         var readers = new Func<openplx.Marshalling, T>[ m_channels.Length ];
         var writers = new Action<openplx.Marshalling, T>[ m_channels.Length ];
@@ -245,7 +379,7 @@ namespace AGXUnityTesting.Runtime
                 var channel = m_channels[ i ];
                 if ( heap ) {
                   lock ( m_heap ) {
-                    using ( var prepared = read ? m_heap.prepare_read( channel.Output ) : m_heap.prepare_write( channel.Input ) ) {
+                    using ( var prepared = read ? ( keyed ? m_heap.read_from_key( channel.Key ) : m_heap.prepare_read( channel.Output ) ) : m_heap.prepare_write( channel.Input ) ) {
                       if ( read )
                         Consume( readers[ i ]( prepared ) );
                       else {
@@ -261,6 +395,22 @@ namespace AGXUnityTesting.Runtime
                 else
                   writers[ i ]( channel.WriteBuffer, channel.Value );
               }
+        };
+      }
+
+      public Action<int> SnapshotBatch( int repeats )
+      {
+        var batch = Own( new OutputReadBatch( m_heap ) );
+        var snapshots = new OutputSnapshot<T>[ m_channels.Length ];
+        for ( int i = 0; i < m_channels.Length; ++i )
+          snapshots[ i ] = batch.Add<T>( m_channels[ i ].Output, $"output_{i}" );
+        return batches => {
+          for ( int step = 0; step < batches; ++step ) {
+            batch.Refresh();
+            for ( int i = 0; i < snapshots.Length; ++i )
+              for ( int repeat = 0; repeat < repeats; ++repeat )
+                Consume( snapshots[ i ].Read() );
+          }
         };
       }
 

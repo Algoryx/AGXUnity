@@ -98,52 +98,70 @@ namespace AGXUnity.IO.OpenPLX
   {
     private readonly OutputSource m_output;
     private readonly SignalTransfer<T> m_transfer;
+    private readonly HeapControlInterface m_heap;
+    private readonly uint m_key;
 
     public OutputWrapper( OutputSource output )
     {
       m_output = output ?? throw new ArgumentNullException( nameof( output ) );
       if ( !output.IsValid || output.SignalRoot.HeapControlInterface == null )
         throw new ArgumentException( "The output must belong to initialized OpenPLX signals.", nameof( output ) );
-      var heap = output.SignalRoot.HeapControlInterface;
-      lock ( heap ) {
-        using ( var marshalling = heap.prepare_read( output.Native ) )
+      m_heap = output.SignalRoot.HeapControlInterface;
+      lock ( m_heap ) {
+        m_key = SignalControlLookup.OutputKey( m_heap, output.Native );
+        using ( var marshalling = m_heap.read_from_key( m_key ) ) {
           m_transfer = new SignalTransfer<T>( marshalling, true, output.Name );
+          m_transfer.CaptureSnapshot( marshalling );
+        }
+        output.SignalRoot.StepIO.RegisterOutput( m_key, m_transfer );
       }
     }
 
-    /// <summary>Returns an independent managed snapshot of the current signal.</summary>
+    /// <summary>Reads the latest simulation step snapshot, seeded with the current value at construction.</summary>
     public T Read()
     {
-      if ( !IsValid() )
-        return default;
-      var heap = m_output.SignalRoot.HeapControlInterface;
-      lock ( heap ) {
-        using ( var marshalling = heap.prepare_read( m_output.Native ) )
+      lock ( m_heap )
+        return IsValid() ? m_transfer.ReadSnapshot() : default;
+    }
+
+    /// <summary>Fetches a current native value without changing the simulation step snapshot.</summary>
+    public T ReadImmediate()
+    {
+      lock ( m_heap ) {
+        if ( !IsValid() )
+          return default;
+        using ( var marshalling = m_heap.read_from_key( m_key ) )
           return m_transfer.Read( marshalling );
       }
     }
 
     /// <summary>
-    /// Reads into an existing array and returns the element count. The destination
-    /// may be larger than the payload; remaining elements are preserved.
+    /// Copies the latest simulation step snapshot into an existing array and
+    /// returns its element count. Unused destination elements are preserved.
     /// </summary>
     public int ReadInto( T destination )
     {
-      if ( !IsValid() )
-        return 0;
-      var heap = m_output.SignalRoot.HeapControlInterface;
-      lock ( heap ) {
-        using ( var marshalling = heap.prepare_read( m_output.Native ) )
+      lock ( m_heap )
+        return IsValid() ? m_transfer.ReadSnapshotInto( destination ) : 0;
+    }
+
+    /// <summary>Fetches the current native array into the supplied destination.</summary>
+    public int ReadIntoImmediate( T destination )
+    {
+      lock ( m_heap ) {
+        if ( !IsValid() )
+          return 0;
+        using ( var marshalling = m_heap.read_from_key( m_key ) )
           return m_transfer.ReadInto( marshalling, destination );
       }
     }
 
     private bool IsValid()
     {
-      if ( m_output.IsValid )
+      if ( m_output.IsValid && ReferenceEquals( m_output.SignalRoot.HeapControlInterface, m_heap ) )
         return true;
       Debug.LogWarning( $"Read() called on OutputWrapper wrapping invalid Output '{m_output.Name}'. " +
-                        "This might be caused by a callback attempting to access the wrapper after the Root object has been destroyed." );
+                        "The Root may have been destroyed or its signals reinitialized. Create a new wrapper for initialized signals." );
       return false;
     }
   }
@@ -153,46 +171,121 @@ namespace AGXUnity.IO.OpenPLX
   {
     private readonly InputTarget m_input;
     private readonly SignalTransfer<T> m_transfer;
+    private readonly HeapControlInterface m_heap;
+    private readonly SignalArrayInput m_arrayInput;
+    private readonly uint m_key;
 
     public InputWrapper( InputTarget input )
     {
       m_input = input ?? throw new ArgumentNullException( nameof( input ) );
       if ( !input.IsValid || input.SignalRoot.HeapControlInterface == null )
         throw new ArgumentException( "The input must belong to initialized OpenPLX signals.", nameof( input ) );
-      var heap = input.SignalRoot.HeapControlInterface;
-      lock ( heap ) {
-        using ( var marshalling = heap.prepare_write( input.Native ) )
+      m_heap = input.SignalRoot.HeapControlInterface;
+      lock ( m_heap ) {
+        if ( typeof( T ).IsArray )
+          m_arrayInput = new SignalArrayInput( m_heap, input.Native.getUuid() );
+        m_key = m_arrayInput?.Key ?? SignalControlLookup.InputKey( m_heap, input.Native );
+        using ( var marshalling = m_heap.prepare_write( input.Native ) )
           m_transfer = new SignalTransfer<T>( marshalling, false, input.Name );
       }
     }
 
+    /// <summary>Stages the value for the next simulation step. The latest value for an input wins.</summary>
     public void Write( T value )
     {
-      if ( !m_input.IsValid ) {
-        Debug.LogWarning( $"Write() called on InputWrapper wrapping invalid Input '{m_input.Name}'. " +
-                          "This might be caused by a callback attempting to access the wrapper after the Root object has been destroyed." );
-        return;
-      }
-      var heap = m_input.SignalRoot.HeapControlInterface;
-      lock ( heap ) {
-        // Sized preparation allocates heap-owned storage. Editing buffer-size
-        // metadata on an existing marshalling would not allocate any storage.
-        using ( var marshalling = typeof( T ).IsArray ? m_transfer.PrepareArrayWrite( heap, m_input.Native.getUuid(), value ) :
-                                                       heap.prepare_write( m_input.Native ) ) {
+      lock ( m_heap )
+        if ( IsValid() )
+          m_input.SignalRoot.StepIO.QueueInput( m_key, m_transfer, value );
+    }
+
+    /// <summary>Applies the value now and replaces any queued value for this input.</summary>
+    public void WriteImmediate( T value )
+    {
+      lock ( m_heap ) {
+        if ( !IsValid() )
+          return;
+        // Sized preparation allocates heap-owned storage as well as adjusting
+        // the marshalling metadata for the payload.
+        using ( var marshalling = m_arrayInput != null ? m_arrayInput.Prepare( m_transfer.WriteCapacity( value ) ) :
+                                                       m_heap.prepare_write( m_input.Native ) ) {
           m_transfer.Write( marshalling, value );
-          if ( !heap.flush() )
+          if ( !m_heap.flush() )
             throw new InvalidOperationException( $"OpenPLX failed to flush input '{m_input.Name}'." );
         }
+        m_input.SignalRoot.StepIO.CancelInput( m_key );
+      }
+    }
+
+    private bool IsValid()
+    {
+      if ( !m_input.IsValid || !ReferenceEquals( m_input.SignalRoot.HeapControlInterface, m_heap ) ) {
+        Debug.LogWarning( $"Write() called on InputWrapper wrapping invalid Input '{m_input.Name}'. " +
+                          "The Root may have been destroyed or its signals reinitialized. Create a new wrapper for initialized signals." );
+        return false;
+      }
+      return true;
+    }
+  }
+
+  internal static class SignalControlLookup
+  {
+    public static uint InputKey( HeapControlInterface heap, openplx.Physics.Signals.Input input )
+    {
+      if ( input == null )
+        throw new ArgumentNullException( nameof( input ) );
+      using ( var controls = heap.get_control_interface() ) {
+        var key = controls.lookup_control_key_from_uuid( input.getUuid() );
+        if ( key == ControlInterface.INVALID_KEY )
+          throw new InvalidOperationException( "The input is not registered with the OpenPLX control interface." );
+        return key;
+      }
+    }
+
+    public static uint OutputKey( HeapControlInterface heap, openplx.Physics.Signals.Output output )
+    {
+      if ( output == null )
+        throw new ArgumentNullException( nameof( output ) );
+      using ( var controls = heap.get_control_interface() ) {
+        var key = controls.lookup_control_key_from_uuid( output.getUuid() );
+        if ( key == ControlInterface.INVALID_KEY )
+          throw new InvalidOperationException( "The output is not registered with the OpenPLX control interface." );
+        return key;
       }
     }
   }
 
-  internal class SignalTransfer<T>
+  // A binding belongs to one initialized heap. Keep only the relative name;
+  // sized preparation still allocates/checks current storage on every write.
+  internal sealed class SignalArrayInput
+  {
+    private readonly HeapControlInterface m_heap;
+    public string Name { get; }
+    public uint Key { get; }
+
+    public SignalArrayInput( HeapControlInterface heap, string inputUuid )
+    {
+      m_heap = heap;
+      using ( var controls = heap.get_control_interface() ) {
+        Key = controls.lookup_control_key_from_uuid( inputUuid );
+        using var input = controls.lookup_detached_control( Key );
+        if ( input == null || !input.is_input() )
+          throw new InvalidOperationException( "The input is not registered with the OpenPLX control interface." );
+        Name = input.get_name();
+      }
+    }
+
+    public Marshalling Prepare( int byteCapacity ) => m_heap.PrepareWrite( Name, byteCapacity );
+  }
+
+  internal class SignalTransfer<T> : IStepOutput, IStagedInput
   {
     private readonly SignalMapping<T> m_mapping;
     private readonly SignalLayout m_fixedLayout;
     private readonly string m_preparationFailure;
     private byte[] m_buffer = System.Array.Empty<byte>();
+    private byte[] m_snapshot = System.Array.Empty<byte>();
+    private SignalLayout m_snapshotLayout;
+    private System.Exception m_snapshotError;
 
     public SignalTransfer( Marshalling marshalling, bool read, string signalName = null )
     {
@@ -210,30 +303,65 @@ namespace AGXUnity.IO.OpenPLX
 
     public int WriteCapacity( T value ) => m_mapping.WriteCapacity( value );
 
-    public Marshalling PrepareArrayWrite( openplx.HeapControlInterface heap, string inputUuid, T value )
+    internal int Stage( T value ) => m_mapping.StageWrite( value, ref m_buffer );
+
+    internal void CopyStagedBytes( byte[] destination, int size ) =>
+      System.Buffer.BlockCopy( m_buffer, 0, destination, 0, size );
+
+    bool IStagedInput.IsArray => m_fixedLayout == null;
+
+    void IStagedInput.ResizeAndValidate( Marshalling layout, byte[] bytes, int size )
     {
-      // Endpoint names include the model prefix; control names are relative to
-      // the root passed to add_controls_from_object. Resolve the actual name.
-      using ( var controls = heap.get_control_interface() )
-      using ( var input = controls.lookup_detached_control( controls.lookup_control_key_from_uuid( inputUuid ) ) ) {
-        if ( input == null || !input.is_input() )
-          throw new InvalidOperationException( "The input is not registered with the OpenPLX control interface." );
-        return heap.PrepareWrite( input.get_name(), WriteCapacity( value ) );
+      if ( m_fixedLayout != null ) {
+        if ( layout.get_buffer_size() != (uint)size )
+          throw new InvalidOperationException( "The native input size changed after the wrapper was constructed." );
+        return;
       }
+      if ( layout.get_array_type() != FieldArrayType.None )
+        throw new NotSupportedException( "Array inputs require a flexible array inside a scalar root layout." );
+      layout.set_buffer_size( (uint)size );
+      layout.calculate_nested_buffer_sizes();
+      m_mapping.ValidateStagedArray( bytes, SignalLayout.Capture( layout ), size );
     }
 
     public T Read( Marshalling marshalling )
     {
-      var layout = Prepare( marshalling );
-      marshalling.CopyBufferTo( m_buffer, 0 );
+      var layout = CaptureBuffer( marshalling );
       return m_mapping.Read( m_buffer, layout );
     }
 
     public int ReadInto( Marshalling marshalling, T destination )
     {
+      var layout = CaptureBuffer( marshalling );
+      return m_mapping.ReadInto( m_buffer, layout, destination );
+    }
+
+    public void CaptureSnapshot( Marshalling marshalling )
+    {
+      var layout = PreparedLayout( marshalling );
+      EnsureCapacity( ref m_snapshot, layout.BufferSize );
+      marshalling.CopyBufferTo( m_snapshot, 0 );
+      m_snapshotLayout = layout;
+      m_snapshotError = null;
+    }
+
+    void IStepOutput.InvalidateSnapshot( System.Exception error ) => m_snapshotError = error;
+
+    internal T ReadSnapshot() => m_mapping.Read( m_snapshot, SnapshotLayout() );
+    internal int ReadSnapshotInto( T destination ) => m_mapping.ReadInto( m_snapshot, SnapshotLayout(), destination );
+
+    private SignalLayout SnapshotLayout()
+    {
+      if ( m_snapshotError != null )
+        throw new InvalidOperationException( m_preparationFailure, m_snapshotError );
+      return m_snapshotLayout ?? throw new InvalidOperationException( "No output snapshot has been captured." );
+    }
+
+    private SignalLayout CaptureBuffer( Marshalling marshalling )
+    {
       var layout = Prepare( marshalling );
       marshalling.CopyBufferTo( m_buffer, 0 );
-      return m_mapping.ReadInto( m_buffer, layout, destination );
+      return layout;
     }
 
     public void Write( Marshalling marshalling, T value )
@@ -246,6 +374,13 @@ namespace AGXUnity.IO.OpenPLX
 
     private SignalLayout Prepare( Marshalling marshalling )
     {
+      var layout = PreparedLayout( marshalling );
+      EnsureCapacity( ref m_buffer, layout.BufferSize );
+      return layout;
+    }
+
+    private SignalLayout PreparedLayout( Marshalling marshalling )
+    {
       if ( marshalling == null )
         throw new InvalidOperationException( m_preparationFailure );
       var layout = m_fixedLayout;
@@ -254,9 +389,13 @@ namespace AGXUnity.IO.OpenPLX
       else if ( checked( (int)marshalling.get_buffer_size() ) != layout.BufferSize )
         throw new ArgumentException( "The prepared fixed signal payload size changed after the wrapper was constructed. " +
                                      "Recreate the wrapper if the control schema was reconfigured." );
-      if ( m_buffer.Length < layout.BufferSize )
-        m_buffer = new byte[ layout.BufferSize ];
       return layout;
+    }
+
+    private static void EnsureCapacity( ref byte[] buffer, int size )
+    {
+      if ( buffer.Length < size )
+        buffer = new byte[size];
     }
 
     private SignalLayout Capture( Marshalling marshalling )

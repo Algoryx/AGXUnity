@@ -199,6 +199,31 @@ namespace AGXUnity.IO.OpenPLX
       return checked(offset + count * m_elementSize);
     }
 
+    // Stage the bytes now so later changes to a caller's array or object do
+    // not affect the command that reaches the next simulation step.
+    internal int StageWrite( T value, ref byte[] buffer )
+    {
+      var size = WriteCapacity( value );
+      if ( buffer.Length < size )
+        buffer = new byte[size];
+      Array.Clear( buffer, 0, size );
+      if ( m_elementType == null )
+        Write( buffer, m_schema, value );
+      else {
+        FindArray( m_schema, out var offset );
+        CopyArray( (Array)(object)value, buffer, offset, size - offset, false );
+      }
+      return size;
+    }
+
+    internal void ValidateStagedArray( byte[] buffer, SignalLayout layout, int size )
+    {
+      Validate( buffer, layout, false );
+      var array = FindArray( layout, out var offset );
+      if ( checked(offset + array.Count * m_elementSize) != size )
+        throw new ArgumentException( "The prepared array layout does not fit the staged payload." );
+    }
+
     private void Validate( byte[] buffer, SignalLayout layout, bool read )
     {
       if ( m_read != read )

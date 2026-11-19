@@ -48,11 +48,15 @@ namespace AGXUnity.IO.OpenPLX
     public openplx.ControlDispatch ControlDispatch { get; private set; }
     public openplx.ControlInterface ControlInterface { get; private set; }
     public openplx.HeapControlInterface HeapControlInterface { get; private set; }
+    internal SignalStepIO StepIO { get; private set; }
 
     public InputTarget FindInputTarget( string name ) => m_inputs.Find( it => it.Name == name );
     public InputWrapper<T> FindInputTarget<T>( string name ) => new InputWrapper<T>( FindInputTarget( name ) );
     public OutputSource FindOutputSource( string name ) => m_outputs.Find( os => os.Name == name );
     public OutputWrapper<T> FindOutputSource<T>( string name ) => new OutputWrapper<T>( FindOutputSource( name ) );
+
+    /// <summary>Creates an explicit batch for reading fixed-size output snapshots.</summary>
+    public OutputReadBatch CreateReadBatch() => new OutputReadBatch( this );
 
     protected override bool Initialize()
     {
@@ -112,10 +116,13 @@ namespace AGXUnity.IO.OpenPLX
         ControlInterface.add_controls_from_object( Root.Native );
         ControlInterface.prepare_controls();
         HeapControlInterface = new openplx.HeapControlInterface( ControlInterface );
-        Simulation.Instance.StepCallbacks._Internal_OpenPLXSignalPostSync += Post;
+        StepIO = new SignalStepIO( HeapControlInterface );
+        var callbacks = Simulation.Instance.StepCallbacks;
+        callbacks._Internal_OpenPLXSignalPreSync += Pre;
+        callbacks._Internal_OpenPLXSignalPostSync += Post;
         return true;
       }
-      catch ( Exception exception ) {
+      catch ( System.Exception exception ) {
         Debug.LogException( exception, this );
         ReleaseNativeResources();
         return false;
@@ -125,8 +132,10 @@ namespace AGXUnity.IO.OpenPLX
     protected override void OnDestroy()
     {
       try {
-        if ( Simulation.HasInstance )
+        if ( Simulation.HasInstance ) {
+          Simulation.Instance.StepCallbacks._Internal_OpenPLXSignalPreSync -= Pre;
           Simulation.Instance.StepCallbacks._Internal_OpenPLXSignalPostSync -= Post;
+        }
         ReleaseNativeResources();
       }
       finally {
@@ -136,31 +145,36 @@ namespace AGXUnity.IO.OpenPLX
 
     private void ReleaseNativeResources()
     {
-      foreach ( var endpoint in Endpoints )
-        endpoint.Invalidate();
-      m_declaredNameEndpointMap.Clear();
-      try {
-        // Unregister metadata and detach outputs while native definitions live.
-        m_lidarBindings?.Dispose();
-      }
-      finally {
-        m_lidarBindings = null;
-        HeapControlInterface?.Dispose();
-        HeapControlInterface = null;
-        ControlInterface?.Dispose();
-        ControlInterface = null;
-        ControlDispatch?.Dispose();
-        ControlDispatch = null;
-        m_meta?.Dispose();
-        m_meta = null;
-        NativeMapper?.Dispose();
-        NativeMapper = null;
-        m_nativeMap?.Dispose();
-        m_nativeMap = null;
+      lock ( HeapControlInterface ?? (object)this ) {
+        foreach ( var endpoint in Endpoints )
+          endpoint.Invalidate();
+        m_declaredNameEndpointMap.Clear();
+        try {
+          // Unregister metadata and detach outputs while native definitions live.
+          m_lidarBindings?.Dispose();
+        }
+        finally {
+          m_lidarBindings = null;
+          StepIO?.Dispose();
+          StepIO = null;
+          HeapControlInterface?.Dispose();
+          HeapControlInterface = null;
+          ControlInterface?.Dispose();
+          ControlInterface = null;
+          ControlDispatch?.Dispose();
+          ControlDispatch = null;
+          m_meta?.Dispose();
+          m_meta = null;
+          NativeMapper?.Dispose();
+          NativeMapper = null;
+          m_nativeMap?.Dispose();
+          m_nativeMap = null;
+        }
       }
     }
 
-    void Post() { }
+    private void Pre() => StepIO?.DispatchInputs();
+    private void Post() => StepIO?.CaptureOutputs();
 
     internal void RegisterSignal( string signal, Input openPLXSignal ) => m_inputs.Add( new InputTarget( signal, openPLXSignal ) );
     internal void RegisterSignal( string signal, Output openPLXSignal ) => m_outputs.Add( new OutputSource( signal, openPLXSignal ) );

@@ -417,10 +417,81 @@ namespace AGXUnityTesting.Runtime
       var motor = instance.GetComponentsInChildren<Generic1DOFControlledConstraint>().Single()
         .GetInitialized().Native.asConstraint1DOF().getMotor1D();
 
-      input.Write( 2.75 );
+      input.WriteImmediate( 2.75 );
       Assert.That( motor.getSpeed(), Is.EqualTo( 2.75 ).Within( 1e-10 ) );
-      input.Write( -1.5 );
+      input.WriteImmediate( -1.5 );
       Assert.That( motor.getSpeed(), Is.EqualTo( -1.5 ).Within( 1e-10 ) );
+    }
+
+    [UnityTest]
+    public IEnumerator TestSignalWrappersBatchAtSimulationStepBoundaries()
+    {
+      var root = LoadOpenPLX( "rb_velocity_signal_test.openplx" );
+      var signals = root.GetComponent<OpenPLXSignals>();
+      var linearInput = signals.FindInputTarget<Vector3>( "SignalScene.box_linear_vel_in" );
+      var angularInput = signals.FindInputTarget<Vector3>( "SignalScene.box_angular_vel_in" );
+      var linear = signals.FindOutputSource<Vector3>( "SignalScene.box_linear_vel_out" );
+      var angular = signals.FindOutputSource<Vector3>( "SignalScene.box_angular_vel_out" );
+      var initial = linear.Read();
+      var expectedLinear = new Vector3( 4, 5, 6 );
+      var expectedAngular = new Vector3( 0, 0, 1 );
+      var callbacks = Simulation.Instance.StepCallbacks;
+      var beforeDispatch = default( Vector3 );
+      var afterStep = default( Vector3 );
+      void Stage()
+      {
+        linearInput.Write( new Vector3( 1, 2, 3 ) );
+        linearInput.Write( expectedLinear );
+        angularInput.Write( expectedAngular );
+        beforeDispatch = linear.ReadImmediate();
+      }
+      void Observe() => afterStep = linear.Read();
+
+      callbacks.PreStepForward += Stage;
+      callbacks.PostStepForward += Observe;
+      try {
+        yield return TestUtils.Step();
+      }
+      finally {
+        callbacks.PreStepForward -= Stage;
+        callbacks.PostStepForward -= Observe;
+      }
+      Assert.That( beforeDispatch, Is.EqualTo( initial ) );
+      Assert.That( afterStep, Is.EqualTo( expectedLinear ) );
+      Assert.That( angular.Read(), Is.EqualTo( expectedAngular ) );
+
+      linearInput.Write( Vector3.one );
+      linearInput.WriteImmediate( Vector3.zero );
+      Assert.That( linear.ReadImmediate(), Is.EqualTo( Vector3.zero ) );
+      Assert.That( linear.Read(), Is.EqualTo( expectedLinear ) );
+      yield return TestUtils.Step();
+      Assert.That( linear.Read(), Is.EqualTo( Vector3.zero ) );
+    }
+
+    [UnityTest]
+    public IEnumerator TestExplicitOutputBatchSnapshotsAndRootLifetime()
+    {
+      var root = LoadOpenPLX( "rb_velocity_signal_test.openplx" );
+      var signals = root.GetComponent<OpenPLXSignals>();
+      var input = signals.FindInputTarget<Vector3>( "SignalScene.box_linear_vel_in" );
+      var output = signals.FindOutputSource( "SignalScene.box_linear_vel_out" );
+      using ( var batch = signals.CreateReadBatch() ) {
+        var snapshot = batch.Add<Vector3>( output );
+        input.WriteImmediate( new Vector3( 1, 2, 3 ) );
+        batch.Refresh();
+        Assert.That( snapshot.Read(), Is.EqualTo( new Vector3( 1, 2, 3 ) ) );
+        input.WriteImmediate( new Vector3( 4, 5, 6 ) );
+        Assert.That( new OutputWrapper<Vector3>( output ).ReadImmediate(), Is.EqualTo( new Vector3( 4, 5, 6 ) ) );
+        Assert.That( snapshot.Read(), Is.EqualTo( new Vector3( 1, 2, 3 ) ) );
+        batch.Refresh();
+        Assert.That( snapshot.Read(), Is.EqualTo( new Vector3( 4, 5, 6 ) ) );
+        var otherRoot = LoadOpenPLX( "rb_velocity_signal_test.openplx" );
+        var other = otherRoot.GetComponent<OpenPLXSignals>().FindOutputSource( "SignalScene.box_linear_vel_out" );
+        Assert.Throws<System.ArgumentException>( () => batch.Add<Vector3>( other ) );
+        yield return TestUtils.DestroyAndWait( root.gameObject );
+        Assert.Throws<System.InvalidOperationException>( () => batch.Refresh() );
+        Assert.Throws<System.InvalidOperationException>( () => snapshot.Read() );
+      }
     }
 
     [UnityTest]
