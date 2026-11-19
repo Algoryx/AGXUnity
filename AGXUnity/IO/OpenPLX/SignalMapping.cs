@@ -310,6 +310,43 @@ namespace AGXUnity.IO.OpenPLX
       return type == nativeType ? (Expression)call : Expression.ConvertChecked( call, type );
     }
 
+    // These aliases restore the vector representations used by ordinary signals.
+    // They apply only to known vector types, never to custom objects or array elements.
+    private static SignalField[] VectorFields( Type type, SignalLayout node )
+    {
+      var count = SignalUtils.GetTypeEnum( type ) switch {
+        ValueType.Vec2 => 2,
+        ValueType.Vec3 => 3,
+        _ => 0
+      };
+      if ( count == 0 )
+        return null;
+      var axes = count == 2 ? new[] { "x", "y" } : new[] { "x", "y", "z" };
+      var aliases = count == 2 ? new[] { "min", "max" } : new[] { "r", "p", "y" };
+      if ( node.Children.Count == 0 && node.Fields.Length == count ) {
+        foreach ( var names in new[] { axes, aliases } ) {
+          if ( names.All( name => node.Fields.Count( field => field.Name == name ) == 1 ) )
+            return names.Select( name => node.Fields.Single( field => field.Name == name ) ).ToArray();
+        }
+      }
+      throw new ArgumentException( $"Signal fields do not match {type.FullName}: expected {string.Join( "/", axes )} or {string.Join( "/", aliases )}." );
+    }
+
+    private static bool IsOpenPlxVector( Type type )
+      => type == typeof( openplx.Math.Vec2 ) || type == typeof( openplx.Math.Vec3 );
+
+    private static Expression VectorComponent( Expression value, string axis )
+      => IsOpenPlxVector( value.Type ) ? Expression.Call( value, axis, null ) : (Expression)Member( value, axis, false );
+
+    private static Expression ReadVector( Type type, SignalField[] fields, Expression buffer, int offset )
+    {
+      var componentType = VectorComponent( Expression.Default( type ), "x" ).Type;
+      var values = fields.Select( field => ReadField( componentType, field, buffer, offset ) ).ToArray();
+      if ( IsOpenPlxVector( type ) )
+        return Expression.Call( type, fields.Length == 2 ? "from_xy" : "from_xyz", null, values );
+      return Expression.New( type.GetConstructor( Enumerable.Repeat( componentType, fields.Length ).ToArray() ), values );
+    }
+
     private static Expression ReadValue( Type type, SignalLayout node, Expression buffer, int parentOffset )
     {
       var offset = checked( parentOffset + node.Offset );
@@ -317,6 +354,9 @@ namespace AGXUnity.IO.OpenPLX
         return ReadValue( type, node.Children.Values.First(), buffer, offset );
       if ( IsScalar( type ) && node.Fields.Length == 1 && node.Children.Count == 0 )
         return ReadField( type, node.Fields[ 0 ], buffer, offset );
+      var vectorFields = VectorFields( type, node );
+      if ( vectorFields != null )
+        return ReadVector( type, vectorFields, buffer, offset );
       if ( IsScalar( type ) || type.IsAbstract || type.IsInterface || type.IsArray ||
            !type.IsValueType && type.GetConstructor( Type.EmptyTypes ) == null )
         throw new ArgumentException( $"Type {type.FullName} cannot represent this signal object." );
@@ -353,6 +393,13 @@ namespace AGXUnity.IO.OpenPLX
       }
       if ( IsScalar( value.Type ) && node.Fields.Length == 1 && node.Children.Count == 0 ) {
         WriteField( value, node.Fields[ 0 ], buffer, offset, calls );
+        return;
+      }
+      var vectorFields = VectorFields( value.Type, node );
+      if ( vectorFields != null ) {
+        var axes = new[] { "x", "y", "z" };
+        for ( int index = 0; index < vectorFields.Length; ++index )
+          WriteField( VectorComponent( value, axes[ index ] ), vectorFields[ index ], buffer, offset, calls );
         return;
       }
       if ( IsScalar( value.Type ) || value.Type.IsArray )

@@ -2,6 +2,8 @@ using AGXUnity.IO.OpenPLX;
 using NUnit.Framework;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace AGXUnityTesting.Runtime
@@ -442,6 +444,191 @@ namespace AGXUnityTesting.Runtime
       Assert.That( actual.y, Is.EqualTo( 249 ) );
       var signed = Scalar( openplx.FieldType.Int, 1 );
       Assert.That( new SignalMapping<sbyte>( signed, true ).Read( new byte[] { 253 }, signed ), Is.EqualTo( -3 ) );
+    }
+
+    [TestCase( typeof( UnityEngine.Vector2 ), "xy" )]
+    [TestCase( typeof( UnityEngine.Vector2 ), "range" )]
+    [TestCase( typeof( agx.Vec2 ), "xy" )]
+    [TestCase( typeof( agx.Vec2 ), "range" )]
+    [TestCase( typeof( agx.Vec2f ), "xy" )]
+    [TestCase( typeof( agx.Vec2f ), "range" )]
+    [TestCase( typeof( openplx.Math.Vec2 ), "xy" )]
+    [TestCase( typeof( openplx.Math.Vec2 ), "range" )]
+    [TestCase( typeof( UnityEngine.Vector3 ), "xyz" )]
+    [TestCase( typeof( UnityEngine.Vector3 ), "rpy" )]
+    [TestCase( typeof( agx.Vec3 ), "xyz" )]
+    [TestCase( typeof( agx.Vec3 ), "rpy" )]
+    [TestCase( typeof( agx.Vec3f ), "xyz" )]
+    [TestCase( typeof( agx.Vec3f ), "rpy" )]
+    [TestCase( typeof( openplx.Math.Vec3 ), "xyz" )]
+    [TestCase( typeof( openplx.Math.Vec3 ), "rpy" )]
+    [Category( "Native" )]
+    public void VectorConveniencesReadAndWriteWrappedReorderedLayouts( Type vectorType, string shape )
+    {
+      var names = shape == "range" ? new[] { "min", "max" } :
+                  shape == "rpy" ? new[] { "r", "p", "y" } :
+                  shape == "xy" ? new[] { "x", "y" } : new[] { "x", "y", "z" };
+      var fields = new SignalLayout {
+        BufferSize = names.Length * 8,
+        Fields = names.Select( (name, index) => new SignalField( name, openplx.FieldType.Real, 8, index * 8 ) ).Reverse().ToArray()
+      };
+      CheckVectorRoundTrip( vectorType, names, fields );
+    }
+
+    [TestCase( typeof( openplx.Physics.Signals.TorqueRangeInput ), typeof( UnityEngine.Vector2 ), "range" )]
+    [TestCase( typeof( openplx.Physics.Signals.TorqueRangeOutput ), typeof( agx.Vec2 ), "range" )]
+    [TestCase( typeof( openplx.Physics.Signals.ForceRangeInput ), typeof( agx.Vec2f ), "range" )]
+    [TestCase( typeof( openplx.Physics.Signals.ForceRangeOutput ), typeof( openplx.Math.Vec2 ), "range" )]
+    [TestCase( typeof( openplx.Physics3D.Signals.RPYOutput ), typeof( UnityEngine.Vector3 ), "rpy" )]
+    [Category( "Native" )]
+    public void VectorConveniencesUseActualNativeSignalSchemas( Type signalType, Type vectorType, string shape )
+    {
+      using ( var initialization = new agx.AutoInit() )
+      using ( var bundles = new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) )
+      using ( var context = new openplx.Core.Api.OpenPlxContext( bundles ) ) {
+        agxOpenPLXSWIG.register_bundles( context );
+        var model = signalType.FullName.Substring( "openplx.".Length );
+        const string scene = @"VectorSignals is Physics3D.System:
+  body is Physics3D.Bodies.RigidBody:
+    connector is Physics3D.Interactions.MateConnector
+  world_connector is Physics3D.Interactions.MateConnector
+  hinge is Physics3D.Interactions.Hinge:
+    connectors: [world_connector, body.connector]
+  rotational_motor is Physics3D.Interactions.RotationalVelocityMotor:
+    connectors: hinge.connectors
+  prismatic is Physics3D.Interactions.Prismatic:
+    connectors: [world_connector, body.connector]
+  linear_motor is Physics3D.Interactions.LinearVelocityMotor:
+    connectors: prismatic.connectors
+";
+        var source = shape == "rpy" ? "body" : signalType.Name.StartsWith( "Torque" ) ? "rotational_motor" : "linear_motor";
+        var declaration = scene + "  value is " + model + ":\n    source: " + source + "\n";
+        using ( var root = CoreSWIG.loadModelFromString( declaration, "VectorSignals", context ) )
+        using ( var hinge = new agx.Hinge() )
+        using ( var body = new agx.RigidBody() )
+        using ( var attachment = new agx.Frame() )
+        using ( var prismatic = new agx.Prismatic( body, attachment ) )
+        using ( var rotationalMotor = hinge.getMotor1D() )
+        using ( var linearMotor = prismatic.getMotor1D() )
+        using ( var entries = new std.StringReferenceLookup() ) {
+          Assert.That( context.hasErrors(), Is.False );
+          Assert.That( root, Is.Not.Null );
+          entries.Add( new KeyValuePair<string, agx.Referenced>( root.getObject( "rotational_motor" ).getName(), rotationalMotor ) );
+          entries.Add( new KeyValuePair<string, agx.Referenced>( root.getObject( "linear_motor" ).getName(), linearMotor ) );
+          entries.Add( new KeyValuePair<string, agx.Referenced>( root.getObject( "body" ).getName(), body ) );
+          using ( var mapper = agxopenplx.AgxObjectMap.createPreMapped( entries, agxopenplx.AgxObjectMapMode.Name ) )
+          using ( var metadata = new agxopenplx.AgxMetadata() )
+          using ( var dispatch = new openplx.ControlDispatch() ) {
+            agxOpenPLXSWIG.register_control_handlers( dispatch, mapper, metadata );
+            using ( var controls = new openplx.ControlInterface( dispatch ) ) {
+              controls.add_controls_from_object( root );
+              controls.prepare_controls();
+              using ( var control = controls.lookup_detached_control( controls.lookup_control_key_from_name( "value" ) ) )
+              using ( var marshalling = control.get_marshalling() ) {
+                Assert.That( marshalling, Is.Not.Null );
+                var names = shape == "range" ? new[] { "min", "max" } : new[] { "r", "p", "y" };
+                marshalling.set_buffer_size( (uint)( names.Length * 8 ) );
+                marshalling.calculate_nested_buffer_sizes();
+                var layout = SignalLayout.Capture( marshalling );
+                Assert.That( layout.Fields.Select( field => field.Name ), Is.EquivalentTo( names ) );
+                CheckVectorRoundTrip( vectorType, names, layout );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    private static void CheckVectorRoundTrip( Type vectorType, string[] names, SignalLayout fields )
+    {
+      typeof( SignalWrapperTests ).GetMethod( nameof( CheckTypedVectorRoundTrip ), BindingFlags.NonPublic | BindingFlags.Static )
+        .MakeGenericMethod( vectorType ).Invoke( null, new object[] { names, fields } );
+    }
+
+    private static void CheckTypedVectorRoundTrip<T>( string[] names, SignalLayout fields )
+    {
+      // Use a nonzero parent-relative offset and two wrappers, as in ordinary signals.
+      fields.Offset = 8;
+      var layout = Wrap( Wrap( fields ) );
+      var expected = new[] { -3.25, 9.5, 1.75 }.Take( names.Length ).ToArray();
+      var bytes = Enumerable.Repeat( (byte)0x5a, layout.BufferSize ).ToArray();
+      for ( int index = 0; index < names.Length; ++index ) {
+        var field = fields.Fields.Single( candidate => candidate.Name == names[ index ] );
+        Buffer.BlockCopy( BitConverter.GetBytes( expected[ index ] ), 0, bytes, fields.Offset + field.Offset, 8 );
+      }
+      var value = new SignalMapping<T>( layout, true ).Read( bytes, layout );
+      try {
+        var axes = new[] { "x", "y", "z" };
+        for ( int index = 0; index < names.Length; ++index ) {
+          var field = typeof( T ).GetField( axes[ index ] );
+          var property = typeof( T ).GetProperty( axes[ index ] );
+          var component = field != null ? field.GetValue( value ) :
+                          property != null ? property.GetValue( value ) :
+                          typeof( T ).GetMethod( axes[ index ], Type.EmptyTypes ).Invoke( value, null );
+          Assert.That( Convert.ToDouble( component ), Is.EqualTo( expected[ index ] ) );
+        }
+        var written = Enumerable.Repeat( (byte)0x5a, bytes.Length ).ToArray();
+        new SignalMapping<T>( layout, false ).Write( written, layout, value );
+        Assert.That( written, Is.EqualTo( bytes ), "Vector writes must preserve logical component order and native offsets." );
+      }
+      finally {
+        ( (object)value as IDisposable )?.Dispose();
+      }
+    }
+
+    [Test]
+    public void VectorAliasesDoNotApplyToCustomObjectsOrPackedArrays()
+    {
+      var range = PairLayout();
+      range.Fields = new[] { new SignalField( "min", openplx.FieldType.Real, 4 ),
+                             new SignalField( "max", openplx.FieldType.Real, 4, 4 ) };
+      Assert.Throws<ArgumentException>( () => new SignalMapping<Pair>( range, true ) );
+      Assert.Throws<ArgumentException>( () => new SignalMapping<Pair>( range, false ) );
+      range.ArrayType = openplx.FieldArrayType.Flexible;
+      Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector2[]>( range, true ) );
+      Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector2[]>( range, false ) );
+      var rpy = new SignalLayout {
+        BufferSize = 12, Stride = 12, Count = 1, ArrayType = openplx.FieldArrayType.Flexible,
+        Fields = new[] { new SignalField( "r", openplx.FieldType.Real, 4 ),
+                         new SignalField( "p", openplx.FieldType.Real, 4, 4 ),
+                         new SignalField( "y", openplx.FieldType.Real, 4, 8 ) }
+      };
+      Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector3[]>( rpy, true ) );
+    }
+
+    public struct VectorEnvelope
+    {
+      public int tag;
+      public UnityEngine.Vector3 orientation;
+    }
+
+    [Test]
+    public void VectorAliasesWorkInsideMixedObjectsWithoutDiscardingSiblingFields()
+    {
+      var layout = new SignalLayout {
+        BufferSize = 32,
+        Fields = new[] { new SignalField( "tag", openplx.FieldType.Int, 4 ) },
+        Children = new Dictionary<string, SignalLayout> {
+          { "orientation", new SignalLayout {
+            Offset = 8, BufferSize = 24,
+            Fields = new[] { new SignalField( "y", openplx.FieldType.Real, 8, 16 ),
+                             new SignalField( "r", openplx.FieldType.Real, 8 ),
+                             new SignalField( "p", openplx.FieldType.Real, 8, 8 ) }
+          } }
+        }
+      };
+      var bytes = new byte[32];
+      new SignalMapping<VectorEnvelope>( layout, false ).Write( bytes, layout,
+        new VectorEnvelope { tag = 42, orientation = new UnityEngine.Vector3( 1.25f, -2.5f, 3.75f ) } );
+      Assert.That( BitConverter.ToInt32( bytes, 0 ), Is.EqualTo( 42 ) );
+      Assert.That( BitConverter.ToDouble( bytes, 8 ), Is.EqualTo( 1.25 ) );
+      Assert.That( BitConverter.ToDouble( bytes, 16 ), Is.EqualTo( -2.5 ) );
+      Assert.That( BitConverter.ToDouble( bytes, 24 ), Is.EqualTo( 3.75 ) );
+      var result = new SignalMapping<VectorEnvelope>( layout, true ).Read( bytes, layout );
+      Assert.That( result.tag, Is.EqualTo( 42 ) );
+      Assert.That( result.orientation, Is.EqualTo( new UnityEngine.Vector3( 1.25f, -2.5f, 3.75f ) ) );
+      Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector3>( layout, true ),
+                                       "A vector must not silently drop sibling fields." );
     }
 
     [Test]
