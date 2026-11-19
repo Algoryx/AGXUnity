@@ -862,6 +862,138 @@ namespace AGXUnityTesting.Runtime
 
     private const string FlexibleLayout = "{\"size\":0,\"nested\":{\"window\":{\"size\":8,\"offset\":0,\"array_type\":3,\"fields\":{\"x\":{\"field_type\":3,\"size\":4,\"offset\":0},\"y\":{\"field_type\":3,\"size\":4,\"offset\":4}}}}}";
 
+    private const string FixedScalarLayout = "{\"size\":8,\"fields\":{\"value\":{\"field_type\":3,\"size\":8,\"offset\":0}}}";
+    private const string FixedVectorLayout = "{\"size\":8,\"fields\":{\"x\":{\"field_type\":3,\"size\":4,\"offset\":0},\"y\":{\"field_type\":3,\"size\":4,\"offset\":4}}}";
+
+    [TestCase( false ), TestCase( true ), Category( "Native" )]
+    public void FixedTransfersReuseLayoutWithoutPerTransferMetadataAllocations( bool vector )
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( vector ? FixedVectorLayout : FixedScalarLayout ) );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) ) {
+          if ( vector )
+            CheckFixedTransferAllocations( heap, new UnityEngine.Vector2( 2.5f, -9.0f ) );
+          else
+            CheckFixedTransferAllocations( heap, 2.5 );
+        }
+      }
+    }
+
+    [Test, Category( "Native" )]
+    public void FixedNestedTransfersReuseLayoutWithoutPerTransferMetadataAllocations()
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( NestedLayout ) );
+        ConfigureNested( control );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) )
+          CheckFixedTransferAllocations( heap, new Mixed { tag = 23, value = new Pair { x = 2.5f, y = -9.0f } } );
+      }
+    }
+
+    private static void CheckFixedTransferAllocations<T>( openplx.HeapControlInterface heap, T value )
+    {
+      SignalTransfer<T> writer;
+      SignalTransfer<T> reader;
+      using ( var initial = heap.prepare_write( "values" ) ) {
+        writer = new SignalTransfer<T>( initial, false );
+        reader = new SignalTransfer<T>( initial, true );
+      }
+      // The original proxy is disposed. Transfers must use the current native
+      // buffer while retaining only the managed layout and staging storage.
+      using ( var current = heap.prepare_write( "values" ) ) {
+        for ( int i = 0; i < 256; ++i ) {
+          writer.Write( current, value );
+          reader.Read( current );
+        }
+        const int iterations = 256;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for ( int i = 0; i < iterations; ++i ) {
+          writer.Write( current, value );
+          reader.Read( current );
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // Allow small runtime/boxing costs, but not field maps, proxy objects,
+        // layout trees or schema-comparison closures on every transfer.
+        Assert.That( allocated, Is.LessThanOrEqualTo( iterations * 64L ) );
+        Assert.That( reader.Read( current ), Is.EqualTo( value ) );
+        writer.Write( current, default );
+        Assert.That( reader.Read( current ), Is.EqualTo( default( T ) ) );
+      }
+    }
+
+    [TestCase( 0 ), TestCase( 4 ), TestCase( 16 ), Category( "Native" )]
+    public void FixedTransfersRejectChangedBufferExtentsBeforeCopying( int size )
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( FixedScalarLayout ) );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) ) {
+          SignalTransfer<double> writer;
+          SignalTransfer<double> reader;
+          using ( var initial = heap.prepare_write( "values" ) ) {
+            writer = new SignalTransfer<double>( initial, false );
+            reader = new SignalTransfer<double>( initial, true );
+          }
+          using ( var current = heap.PrepareWrite( "values", Math.Max( size, 8 ) ) ) {
+            // The fixture always has sufficient storage, including for the
+            // invalid larger extent; setters alone cannot allocate storage.
+            current.set_buffer_size( (uint)size );
+            var original = current.CopyBuffer();
+            Assert.Throws<ArgumentException>( () => reader.Read( current ) );
+            Assert.Throws<ArgumentException>( () => writer.Write( current, 42 ) );
+            Assert.That( current.CopyBuffer(), Is.EqualTo( original ) );
+          }
+        }
+      }
+    }
+
+    [Test, Category( "Native" )]
+    public void FixedTransfersStillReportFailedPreparation()
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( FixedScalarLayout ) );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) )
+        using ( var initial = heap.prepare_write( "values" ) ) {
+          var reader = new SignalTransfer<double>( initial, true, "values" );
+          var writer = new SignalTransfer<double>( initial, false, "values" );
+          Assert.That( Assert.Throws<InvalidOperationException>( () => reader.Read( null ) ).Message,
+                       Does.Contain( "output 'values'" ) );
+          Assert.That( Assert.Throws<InvalidOperationException>( () => writer.Write( null, 42 ) ).Message,
+                       Does.Contain( "input 'values'" ) );
+        }
+      }
+    }
+
+    [Test, Category( "Native" )]
+    public void ArrayTransfersRecheckElementLayoutEvenWhenBufferExtentIsUnchanged()
+    {
+      using ( var control = new openplx.ControlInterface( null ) ) {
+        control.add_controls_from_json( Controls( FlexibleLayout ) );
+        ConfigureNested( control, true );
+        control.prepare_controls();
+        using ( var heap = new openplx.HeapControlInterface( control ) )
+        using ( var current = heap.PrepareWrite( "values", 16 ) ) {
+          var writer = new SignalTransfer<Pair[]>( current, false );
+          var reader = new SignalTransfer<Pair[]>( current, true );
+          using ( var child = current.get_nested_map()[ "window" ] ) {
+            child.set_size( 7 );
+            Assert.Throws<ArgumentException>( () => reader.Read( current ) );
+            Assert.Throws<ArgumentException>( () => writer.Write( current, new Pair[ 2 ] ) );
+            child.set_size( 4 );
+            Assert.Throws<ArgumentException>( () => reader.ReadInto( current, new Pair[ 4 ] ) );
+            Assert.Throws<ArgumentException>( () => writer.Write( current, new Pair[ 4 ] ) );
+            child.set_size( 8 );
+          }
+          writer.Write( current, new[] { new Pair { x = 2, y = 3 }, new Pair { x = 5, y = 7 } } );
+          Assert.That( reader.Read( current )[ 1 ].y, Is.EqualTo( 7 ) );
+          Assert.Throws<ArgumentException>( () => reader.ReadInto( current, new Pair[ 1 ] ) );
+        }
+      }
+    }
+
     [Test, Category( "Native" )]
     public void SizedNativeWritesSupportChangingArrayLengthsAndDetachedOwnership()
     {

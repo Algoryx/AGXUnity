@@ -190,6 +190,7 @@ namespace AGXUnity.IO.OpenPLX
   internal class SignalTransfer<T>
   {
     private readonly SignalMapping<T> m_mapping;
+    private readonly SignalLayout m_fixedLayout;
     private readonly string m_preparationFailure;
     private byte[] m_buffer = System.Array.Empty<byte>();
 
@@ -198,7 +199,13 @@ namespace AGXUnity.IO.OpenPLX
       m_preparationFailure = $"OpenPLX could not prepare {( read ? "output" : "input" )} '{signalName ?? "<unknown>"}'. " +
                              "Verify that its control handler and source/output mappings are initialized. " +
                              "A null marshalling is a failed preparation, not an empty payload.";
-      m_mapping = new SignalMapping<T>( Capture( marshalling ), read );
+      var layout = Capture( marshalling );
+      m_mapping = new SignalMapping<T>( layout, read );
+      // Non-array mappings reject any arrays in the native payload. Their
+      // field metadata is fixed for this control's initialized lifetime.
+      // Cache only managed metadata, never a marshalling or buffer pointer.
+      if ( !typeof( T ).IsArray )
+        m_fixedLayout = layout;
     }
 
     public int WriteCapacity( T value ) => m_mapping.WriteCapacity( value );
@@ -239,7 +246,14 @@ namespace AGXUnity.IO.OpenPLX
 
     private SignalLayout Prepare( Marshalling marshalling )
     {
-      var layout = Capture( marshalling );
+      if ( marshalling == null )
+        throw new InvalidOperationException( m_preparationFailure );
+      var layout = m_fixedLayout;
+      if ( layout == null )
+        layout = SignalLayout.Capture( marshalling );
+      else if ( checked( (int)marshalling.get_buffer_size() ) != layout.BufferSize )
+        throw new ArgumentException( "The prepared fixed signal payload size changed after the wrapper was constructed. " +
+                                     "Recreate the wrapper if the control schema was reconfigured." );
       if ( m_buffer.Length < layout.BufferSize )
         m_buffer = new byte[ layout.BufferSize ];
       return layout;

@@ -214,6 +214,8 @@ namespace AGXUnity.IO.OpenPLX
 
     private static bool SameSchema( SignalLayout left, SignalLayout right )
     {
+      if ( ReferenceEquals( left, right ) )
+        return true;
       if ( left.Offset != right.Offset || left.Stride != right.Stride || left.ArrayType != right.ArrayType ||
            left.Fields.Length != right.Fields.Length || left.Children.Count != right.Children.Count ||
            left.ArrayType == FieldArrayType.None && left.Count != right.Count ||
