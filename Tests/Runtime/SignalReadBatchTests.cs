@@ -107,6 +107,99 @@ namespace AGXUnityTesting.Runtime
       }
     }
 
+    [TestCase( true ), TestCase( false ), Category( "Native" )]
+    public void SignalRoutingWithAndWithoutMultipleInterfaces( bool hasInterfaces )
+    {
+      using var initialization = new agx.AutoInit();
+      using var bundles = new std.StringVector( new[] { Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } );
+      using var context = new openplx.Core.Api.OpenPlxContext( bundles );
+      agxOpenPLXSWIG.register_bundles( context );
+      var file = Path.GetFullPath( "Assets/AGXUnity/Tests/Runtime/Test Resources/multiple_signal_interfaces.openplx" );
+      using var root = CoreSWIG.loadModelFromFile( file, hasInterfaces ? "MultiInterfaceScene" : "StandaloneScene", context );
+      Assert.That( context.hasErrors(), Is.False );
+      Assert.That( root, Is.Not.Null );
+
+      using var body = new agx.RigidBody();
+      using var nestedBody = new agx.RigidBody();
+      using var entries = new std.StringReferenceLookup();
+      using ( var definition = root.getObject( "body" ) )
+        entries.Add( new KeyValuePair<string, agx.Referenced>( definition.getName(), body ) );
+      if ( hasInterfaces )
+        using ( var definition = root.getObject( "nested.body" ) )
+          entries.Add( new KeyValuePair<string, agx.Referenced>( definition.getName(), nestedBody ) );
+      using var mapper = agxopenplx.AgxObjectMap.createPreMapped( entries, agxopenplx.AgxObjectMapMode.Name );
+      using var metadata = new agxopenplx.AgxMetadata();
+      using var dispatch = new openplx.ControlDispatch();
+      agxOpenPLXSWIG.register_control_handlers( dispatch, mapper, metadata );
+      using var controls = new openplx.ControlInterface( dispatch );
+      controls.add_controls_from_object( root );
+      controls.prepare_controls();
+      using var heap = new openplx.HeapControlInterface( controls );
+      using var step = new SignalStepIO( heap );
+
+      uint Queue( string path, Vector3 value )
+      {
+        using var input = (Input)root.getObject( path );
+        Assert.That( input, Is.Not.Null, path );
+        using var prepared = heap.prepare_write( input );
+        var key = SignalControlLookup.InputKey( heap, input );
+        step.QueueInput( key, new SignalTransfer<Vector3>( prepared, false ), value );
+        return key;
+      }
+
+      (uint Key, SignalTransfer<Vector3> Reader) Subscribe( string path )
+      {
+        using var output = (Output)root.getObject( path );
+        Assert.That( output, Is.Not.Null, path );
+        var key = SignalControlLookup.OutputKey( heap, output );
+        using var prepared = heap.read_from_key( key );
+        var reader = new SignalTransfer<Vector3>( prepared, true );
+        step.RegisterOutput( key, reader );
+        return (key, reader);
+      }
+
+      if ( !hasInterfaces ) {
+        Assert.That( root.getEntries<openplx.Physics.Signals.SignalInterface>(), Is.Empty );
+        var standalone = Subscribe( "value" );
+        Queue( "command", new Vector3( 1, 2, 3 ) );
+        step.DispatchInputs();
+        step.CaptureOutputs();
+        Assert.That( standalone.Reader.ReadSnapshot(), Is.EqualTo( new Vector3( 1, 2, 3 ) ) );
+        return;
+      }
+
+      var drive = Subscribe( "controls.value" );
+      var shared = Subscribe( "attitude.shared_value" );
+      var attitude = Subscribe( "attitude.value" );
+      var composed = Subscribe( "controls.direct_attitude" );
+      var nested = Subscribe( "nested.controls.value" );
+      var direct = Subscribe( "linear_output" );
+      var unaliased = Subscribe( "position" );
+      Assert.That( shared.Key, Is.EqualTo( drive.Key ) );
+      Assert.That( direct.Key, Is.EqualTo( drive.Key ) );
+      Assert.That( attitude.Key, Is.Not.EqualTo( drive.Key ) );
+      Assert.That( composed.Key, Is.EqualTo( attitude.Key ) );
+      Assert.That( nested.Key, Is.Not.EqualTo( drive.Key ) );
+      Assert.That( unaliased.Key, Is.Not.EqualTo( drive.Key ) );
+
+      var driveKey = Queue( "controls.command", Vector3.one );
+      var lastLinear = new Vector3( 4, 5, 6 );
+      var angular = new Vector3( 0, 0, 2 );
+      var nestedLinear = new Vector3( 7, 8, 9 );
+      Assert.That( Queue( "attitude.shared_command", lastLinear ), Is.EqualTo( driveKey ) );
+      Assert.That( Queue( "attitude.command", angular ), Is.Not.EqualTo( driveKey ) );
+      Assert.That( Queue( "nested.controls.command", nestedLinear ), Is.Not.EqualTo( driveKey ) );
+      step.DispatchInputs();
+      step.CaptureOutputs();
+      Assert.That( drive.Reader.ReadSnapshot(), Is.EqualTo( lastLinear ) );
+      Assert.That( shared.Reader.ReadSnapshot(), Is.EqualTo( lastLinear ) );
+      Assert.That( direct.Reader.ReadSnapshot(), Is.EqualTo( lastLinear ) );
+      Assert.That( attitude.Reader.ReadSnapshot(), Is.EqualTo( angular ) );
+      Assert.That( composed.Reader.ReadSnapshot(), Is.EqualTo( angular ) );
+      Assert.That( nested.Reader.ReadSnapshot(), Is.EqualTo( nestedLinear ) );
+      Assert.That( unaliased.Reader.ReadSnapshot(), Is.EqualTo( Vector3.zero ) );
+    }
+
     [Test, Category( "Native" )]
     public void StepSignalsDispatchLatestInputsAndKeepThePreviousOutputSnapshotUntilCapture()
     {
