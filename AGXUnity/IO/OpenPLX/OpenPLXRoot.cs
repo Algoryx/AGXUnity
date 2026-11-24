@@ -42,9 +42,34 @@ namespace AGXUnity.IO.OpenPLX
     public string OpenPLXFile => OpenPLXImporter.TransformOpenPLXPath( OpenPLXAssetPath );
     public Object Native { get; private set; }
 
+    [SerializeField, HideInInspector]
+    private string m_rootDeclaration;
+
+    /// <summary>The full declaration of the imported model, including its bundle prefix.</summary>
+    public string RootDeclaration
+    {
+      get
+      {
+        if ( !string.IsNullOrEmpty( m_rootDeclaration ) )
+          return m_rootDeclaration;
+        if ( Native != null )
+          return Native.getName();
+
+        // Older imports lack the serialized declaration. The imported model
+        // is a direct child, while world proxy connectors are descendants.
+        foreach ( Transform child in transform ) {
+          var model = child.GetComponent<OpenPLXObject>();
+          if ( model != null && model.SourceDeclarations.Count > 0 )
+            return model.SourceDeclarations[ 0 ];
+        }
+        return string.Empty;
+      }
+    }
+
     internal void ExternalInitialize( Object native, Dictionary<string, Object> openplxMap )
     {
       Native = native;
+      m_rootDeclaration = native.getName();
       m_openplxMap = openplxMap;
     }
 
