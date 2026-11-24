@@ -19,7 +19,7 @@ public class OpenPLXSignalsTool : CustomTargetTool
     m_rootDecl = OpenPLXSignals.Root?.RootDeclaration ?? string.Empty;
   }
 
-  private void RenderSignalList( IEnumerable<SignalEndpoint> endpoints, int prefixEndIndex = 0)
+  private void RenderSignalList( IEnumerable<SignalEndpoint> endpoints, int prefixEndIndex = 0 )
   {
     var style = new GUIStyle(InspectorGUISkin.Instance.Label);
     style.alignment = TextAnchor.MiddleRight;
@@ -59,7 +59,7 @@ public class OpenPLXSignalsTool : CustomTargetTool
       foreach ( var sigInt in OpenPLXSignals.Interfaces ) {
         // Interface names are already relative to the root, including the
         // path of any enclosing model.
-        var signalInterfaceName = sigInt.Path + "." + sigInt.Name; 
+        var signalInterfaceName = sigInt.Path + "." + sigInt.Name;
         var intPrefix = "signal_interfaces_" + signalInterfaceName;
         if ( InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, intPrefix, entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( signalInterfaceName, true ) ) ) {
           using var sigIntIndent = new InspectorGUI.IndentScope();

@@ -335,8 +335,11 @@ namespace AGXUnityTesting.Runtime
           m_heap = Own( new openplx.HeapControlInterface( controls ) );
           m_channels = new Channel[ count ];
           for ( int i = 0; i < count; ++i ) {
-            var channel = m_channels[ i ] = new Channel {
-              Input = Own( (Input)root.getObject( $"input_{i}" ) ), Output = Own( (Output)root.getObject( $"output_{i}" ) ), Value = value( i )
+            var channel = m_channels[ i ] = new Channel
+            {
+              Input = Own( (Input)root.getObject( $"input_{i}" ) ),
+              Output = Own( (Output)root.getObject( $"output_{i}" ) ),
+              Value = value( i )
             };
             if ( channel.Value is IDisposable ownedValue )
               m_owned.Add( ownedValue );

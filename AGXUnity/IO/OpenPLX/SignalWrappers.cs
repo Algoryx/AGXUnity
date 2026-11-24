@@ -386,7 +386,7 @@ namespace AGXUnity.IO.OpenPLX
       var layout = m_fixedLayout;
       if ( layout == null )
         layout = SignalLayout.Capture( marshalling );
-      else if ( checked( (int)marshalling.get_buffer_size() ) != layout.BufferSize )
+      else if ( checked((int)marshalling.get_buffer_size()) != layout.BufferSize )
         throw new ArgumentException( "The prepared fixed signal payload size changed after the wrapper was constructed. " +
                                      "Recreate the wrapper if the control schema was reconfigured." );
       return layout;
@@ -395,7 +395,7 @@ namespace AGXUnity.IO.OpenPLX
     private static void EnsureCapacity( ref byte[] buffer, int size )
     {
       if ( buffer.Length < size )
-        buffer = new byte[size];
+        buffer = new byte[ size ];
     }
 
     private SignalLayout Capture( Marshalling marshalling )

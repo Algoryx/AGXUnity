@@ -114,7 +114,7 @@ namespace AGXUnity.IO.OpenPLX
 
     private void Capture( uint key, openplx.Marshalling marshalling )
     {
-      foreach ( var entry in m_entries[key] )
+      foreach ( var entry in m_entries[ key ] )
         entry.Capture( marshalling );
     }
 

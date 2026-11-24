@@ -61,7 +61,7 @@ namespace AGXUnity.IO.OpenPLX
       if ( !m_inputs.TryGetValue( key, out var input ) )
         m_inputs.Add( key, input = new PendingInput() );
       if ( input.Bytes.Length < size )
-        input.Bytes = new byte[size];
+        input.Bytes = new byte[ size ];
       transfer.CopyStagedBytes( input.Bytes, size );
       input.Size = size;
       input.Layout = transfer;
@@ -71,7 +71,7 @@ namespace AGXUnity.IO.OpenPLX
     public void CancelInput( uint key )
     {
       if ( m_pending.Remove( key ) )
-        m_inputs[key].Layout = null;
+        m_inputs[ key ].Layout = null;
     }
 
     public void DispatchInputs()
@@ -91,7 +91,7 @@ namespace AGXUnity.IO.OpenPLX
           // Native dispatch can fail after applying some entries. Don't replay
           // any of the attempted commands automatically on a later step.
           foreach ( var key in m_pending )
-            m_inputs[key].Layout = null;
+            m_inputs[ key ].Layout = null;
           m_pending.Clear();
         }
       }
@@ -107,13 +107,13 @@ namespace AGXUnity.IO.OpenPLX
         int count = resolved.Count;
         int size = checked( InputPacketHeaderSize + InputPacketEntrySize * count );
         for ( int i = 0; i < count; ++i )
-          size = checked( size + InstallInputView( controls, resolved[i] ) );
+          size = checked(size + InstallInputView( controls, resolved[ i ] ));
         var extent = controls.calculate_input_buffer_size( resolved );
         if ( extent != (uint)size )
           throw new InvalidOperationException( "OpenPLX returned an unexpected input packet size." );
 
         if ( m_inputPacket.Length < size )
-          m_inputPacket = new byte[size];
+          m_inputPacket = new byte[ size ];
         Array.Clear( m_inputPacket, 0, size );
         pin = GCHandle.Alloc( m_inputPacket, GCHandleType.Pinned );
         var pointer = new SWIGTYPE_p_unsigned_char( pin.AddrOfPinnedObject(), false );
@@ -198,7 +198,7 @@ namespace AGXUnity.IO.OpenPLX
         foreach ( var output in m_outputs ) {
           var readers = output.Value;
           for ( int i = readers.Count - 1; i >= 0; --i )
-            if ( !readers[i].TryGetTarget( out _ ) )
+            if ( !readers[ i ].TryGetTarget( out _ ) )
               readers.RemoveAt( i );
           if ( readers.Count == 0 )
             m_unusedOutputs.Add( output.Key );
@@ -231,7 +231,7 @@ namespace AGXUnity.IO.OpenPLX
         SignalOutputPacket.Read( m_heap, m_keys, m_captureOutput );
       }
       catch ( InvalidOperationException error ) {
-        foreach ( var reader in m_outputs[key] )
+        foreach ( var reader in m_outputs[ key ] )
           if ( reader.TryGetTarget( out var output ) )
             output.InvalidateSnapshot( error );
       }
@@ -239,7 +239,7 @@ namespace AGXUnity.IO.OpenPLX
 
     private void CaptureOutput( uint key, Marshalling marshalling )
     {
-      foreach ( var reader in m_outputs[key] ) {
+      foreach ( var reader in m_outputs[ key ] ) {
         if ( !reader.TryGetTarget( out var output ) )
           continue;
         try {

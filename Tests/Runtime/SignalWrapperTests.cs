@@ -468,7 +468,8 @@ namespace AGXUnityTesting.Runtime
       var names = shape == "range" ? new[] { "min", "max" } :
                   shape == "rpy" ? new[] { "r", "p", "y" } :
                   shape == "xy" ? new[] { "x", "y" } : new[] { "x", "y", "z" };
-      var fields = new SignalLayout {
+      var fields = new SignalLayout
+      {
         BufferSize = names.Length * 8,
         Fields = names.Select( (name, index) => new SignalField( name, openplx.FieldType.Real, 8, index * 8 ) ).Reverse().ToArray()
       };
@@ -587,8 +588,12 @@ namespace AGXUnityTesting.Runtime
       range.ArrayType = openplx.FieldArrayType.Flexible;
       Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector2[]>( range, true ) );
       Assert.Throws<ArgumentException>( () => new SignalMapping<UnityEngine.Vector2[]>( range, false ) );
-      var rpy = new SignalLayout {
-        BufferSize = 12, Stride = 12, Count = 1, ArrayType = openplx.FieldArrayType.Flexible,
+      var rpy = new SignalLayout
+      {
+        BufferSize = 12,
+        Stride = 12,
+        Count = 1,
+        ArrayType = openplx.FieldArrayType.Flexible,
         Fields = new[] { new SignalField( "r", openplx.FieldType.Real, 4 ),
                          new SignalField( "p", openplx.FieldType.Real, 4, 4 ),
                          new SignalField( "y", openplx.FieldType.Real, 4, 8 ) }
@@ -605,7 +610,8 @@ namespace AGXUnityTesting.Runtime
     [Test]
     public void VectorAliasesWorkInsideMixedObjectsWithoutDiscardingSiblingFields()
     {
-      var layout = new SignalLayout {
+      var layout = new SignalLayout
+      {
         BufferSize = 32,
         Fields = new[] { new SignalField( "tag", openplx.FieldType.Int, 4 ) },
         Children = new Dictionary<string, SignalLayout> {
@@ -882,13 +888,13 @@ namespace AGXUnityTesting.Runtime
       foreach ( var count in new[] { 3, 1, 0, 2 } ) {
         var value = new Pair[count];
         if ( count > 0 )
-          value[0].x = 42.0f;
+          value[ 0 ].x = 42.0f;
         var bytes = new byte[writer.Stage( value )];
         if ( count > 0 )
-          value[0].x = -1.0f;
+          value[ 0 ].x = -1.0f;
         writer.CopyStagedBytes( bytes, bytes.Length );
         using ( var current = heap.PrepareWrite( "values", bytes.Length ) ) {
-          ((IStagedInput)writer).ResizeAndValidate( current, bytes, bytes.Length );
+          ( (IStagedInput)writer ).ResizeAndValidate( current, bytes, bytes.Length );
           current.CopyBufferFrom( bytes, 0, bytes.Length );
           reader.CaptureSnapshot( current );
         }
@@ -897,14 +903,14 @@ namespace AGXUnityTesting.Runtime
         Assert.That( reader.Read( empty ), Is.Empty );
         var destination = new Pair[4];
         Assert.That( reader.ReadSnapshotInto( destination ), Is.EqualTo( count ) );
-        Assert.That( destination[0].x, Is.EqualTo( count > 0 ? 42.0f : 0.0f ) );
+        Assert.That( destination[ 0 ].x, Is.EqualTo( count > 0 ? 42.0f : 0.0f ) );
       }
 
       // This detached control has no native handler. The resized packet must
       // reach dispatch, then restore the original layout and clear the queue.
       using var step = new SignalStepIO( heap );
       using var control = controls.lookup_detached_control( 1 );
-      step.QueueInput( 1, writer, new Pair[3] );
+      step.QueueInput( 1, writer, new Pair[ 3 ] );
       Assert.That( Assert.Throws<InvalidOperationException>( () => step.DispatchInputs() ).Message,
                    Does.Contain( "failed to dispatch" ) );
       using var restored = control.get_marshalling();

@@ -205,7 +205,7 @@ namespace AGXUnity.IO.OpenPLX
     {
       var size = WriteCapacity( value );
       if ( buffer.Length < size )
-        buffer = new byte[size];
+        buffer = new byte[ size ];
       Array.Clear( buffer, 0, size );
       if ( m_elementType == null )
         Write( buffer, m_schema, value );
@@ -341,7 +341,8 @@ namespace AGXUnity.IO.OpenPLX
     // They apply only to known vector types, never to custom objects or array elements.
     private static SignalField[] VectorFields( Type type, SignalLayout node )
     {
-      var count = SignalUtils.GetTypeEnum( type ) switch {
+      var count = SignalUtils.GetTypeEnum( type ) switch
+      {
         ValueType.Vec2 => 2,
         ValueType.Vec3 => 3,
         _ => 0
