@@ -641,43 +641,44 @@ namespace AGXUnityTesting.Runtime
     }
 
     [UnityTest]
-    public IEnumerator TestSignalInterfaceExampleOnSerializedRootStartup()
+    public IEnumerator TestSignalInterfacesOnSerializedRootStartup()
     {
 #if UNITY_EDITOR
-      var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>( "Assets/AGXUnity/signal_wrappers_test.openplx" );
+      var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>( TestDataFolder + "/split_signal_interfaces.openplx" );
       Assert.NotNull( asset, "The signal wrapper test asset must be imported." );
-      var exampleType = System.AppDomain.CurrentDomain.GetAssemblies()
-        .Select( assembly => assembly.GetType( "AGXUnity.Examples.SignalWrapperInterfaceExample" ) )
-        .FirstOrDefault( type => type != null );
-      Assert.NotNull( exampleType, "The interface example component must be compiled." );
 
-      var parent = new GameObject( "Inactive signal example prototype" );
+      var parent = new GameObject( "Inactive signal prototype" );
       parent.SetActive( false );
       GameObject instance = null;
       try {
         var prototype = Object.Instantiate( asset, parent.transform );
-        var example = prototype.AddComponent( exampleType );
+        var driver = prototype.AddComponent<Aux.SignalInterfaceTestDriver>();
         var expected = new Vector3( 1, 2, 3 );
-        exampleType.GetField( "TargetLinearVelocity" ).SetValue( example, expected );
+        driver.TargetLinearVelocity = expected;
 
-        // Clone with the example already attached, as when loading a saved
+        // Clone with the driver already attached, as when loading a saved
         // scene. OnEnable runs before every imported child has started.
         instance = Object.Instantiate( prototype );
         yield return null;
         yield return null;
         Assert.That( instance.GetComponent<OpenPLXRoot>().State, Is.EqualTo( ScriptComponent.States.INITIALIZED ) );
-        Assert.That( ( (Behaviour)instance.GetComponent( exampleType ) ).enabled, Is.True );
+        driver = instance.GetComponent<Aux.SignalInterfaceTestDriver>();
+        Assert.That( driver.IsConnected, Is.True );
 
         var signals = instance.GetComponent<OpenPLXSignals>();
-        var controls = signals.Interfaces.Single( value => value.Name == "controls" );
-        var output = new OutputWrapper<Vector3>( controls.FindOutput( "linear_velocity" ) );
+        var outputs = signals.Interfaces.Single( value => value.Name == "outputs" );
+        var output = new OutputWrapper<Vector3>( outputs.FindOutput( "linear_velocity" ) );
         yield return TestUtils.Step();
         Assert.That( output.Read(), Is.EqualTo( expected ) );
 
         instance.SetActive( false );
+        Assert.That( driver.IsConnected, Is.False );
+        expected = new Vector3( 3, 2, 1 );
+        driver.TargetLinearVelocity = expected;
         instance.SetActive( true );
         yield return null;
         yield return null;
+        Assert.That( driver.IsConnected, Is.True );
         yield return TestUtils.Step();
         Assert.That( output.Read(), Is.EqualTo( expected ) );
       }
@@ -788,6 +789,8 @@ namespace AGXUnityTesting.Runtime
       var mf = scene.GetComponentInChildren<MeshFilter>();
       Assert.NotNull( mf );
       Assert.NotNull( mf.sharedMesh );
+      Assert.That( mf.sharedMesh.vertexCount, Is.GreaterThan( 0 ) );
+      Assert.That( mf.sharedMesh.GetIndexCount( 0 ), Is.GreaterThan( 0 ) );
     }
 
     [Test]

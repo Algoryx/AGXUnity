@@ -147,7 +147,7 @@ namespace AGXUnityTesting.Runtime
         fields.Add( value );
         using ( var array = openplx.Core.Any.fromArray( fields ) )
           definition.setDynamic( "fields", array );
-        var error = Assert.Throws<NotSupportedException>( () => fixture.Bindings.Register( definition, fixture.Sensor, 1 ) );
+        var error = Assert.Throws<ApplicationException>( () => fixture.Bindings.Register( definition, fixture.Sensor, 1 ) );
         Assert.That( error.Message, Does.Contain( "-123" ) );
         Assert.That( fixture.Bindings.Count, Is.Zero );
         Assert.That( fixture.Sensor.getOutputHandler().get( 1 ), Is.Null );
@@ -163,8 +163,7 @@ namespace AGXUnityTesting.Runtime
         var original = fixture.Bindings.Register( definition, fixture.Sensor, 1 );
         Assert.Throws<InvalidOperationException>( () => other.Register( definition, fixture.Sensor, 2 ) );
         Assert.That( other.Count, Is.Zero );
-        using ( var rejected = fixture.Sensor.getOutputHandler().get( 2 ) )
-          Assert.That( rejected.getParent(), Is.Null, "A rejected output must not remain in the processing graph." );
+        Assert.That( fixture.Sensor.getOutputHandler().get( 2 ), Is.Null );
         Assert.That( original.getParent(), Is.Not.Null );
         using ( var marshalling = fixture.Heap.prepare_read( definition ) )
           Assert.That( marshalling, Is.Not.Null );
@@ -241,7 +240,8 @@ namespace AGXUnityTesting.Runtime
         agxOpenPLXSWIG.register_bundles( context );
         agxOpenPLXSWIG.register_plugins( context, null );
         var root = CoreSWIG.loadModelFromFile(
-          System.IO.Path.GetFullPath( "Assets/AGXUnity/signal_wrappers_test.openplx" ), "SignalWrapperTestScene", context );
+          System.IO.Path.GetFullPath( "Assets/AGXUnity/Tests/Runtime/Test Resources/split_signal_interfaces.openplx" ),
+          "SignalWrapperTestScene", context );
         Assert.That( context.hasErrors(), Is.False );
         Assert.That( root, Is.Not.Null );
 
@@ -251,22 +251,21 @@ namespace AGXUnityTesting.Runtime
         foreach ( var obj in openplx.Core.Api.OpenPlxContextInternal.fromContext( context ).getRegisteredObjects() )
           objectMap[ obj.getName() ] = obj;
 
-        var controls = root.getObject( "controls" );
-        int count = 0;
-        foreach ( var (name, signal) in controls.getEntries<openplx.Physics.Signals.Input>() ) {
-          AssertAlias( name, signal );
-          ++count;
-        }
-        foreach ( var (name, signal) in controls.getEntries<openplx.Physics.Signals.Output>() ) {
-          AssertAlias( name, signal );
-          ++count;
-        }
-        Assert.That( count, Is.EqualTo( 9 ) );
+        using var controls = root.getObject( "controls" );
+        using var outputs = root.getObject( "outputs" );
+        var inputs = controls.getEntries<openplx.Physics.Signals.Input>().ToArray();
+        var readings = outputs.getEntries<openplx.Physics.Signals.Output>().ToArray();
+        Assert.That( inputs, Has.Length.EqualTo( 4 ) );
+        Assert.That( readings, Has.Length.EqualTo( 5 ) );
+        foreach ( var (name, signal) in inputs )
+          AssertAlias( "controls." + name, signal );
+        foreach ( var (name, signal) in readings )
+          AssertAlias( "outputs." + name, signal );
         Assert.That( OpenPLXRoot.ResolveNativeDeclaration( root, objectMap, "controls.missing" ), Is.Null );
 
-        void AssertAlias( string name, openplx.Core.Object signal )
+        void AssertAlias( string alias, openplx.Core.Object signal )
         {
-          foreach ( var declaration in new[] { "controls." + name, root.getName() + ".controls." + name, signal.getName() } ) {
+          foreach ( var declaration in new[] { alias, root.getName() + "." + alias, signal.getName() } ) {
             var resolved = OpenPLXRoot.ResolveNativeDeclaration( root, objectMap, declaration );
             Assert.That( resolved, Is.Not.Null, declaration );
             Assert.That( resolved.getUuid(), Is.EqualTo( signal.getUuid() ), declaration );
