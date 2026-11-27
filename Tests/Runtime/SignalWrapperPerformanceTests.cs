@@ -297,7 +297,7 @@ namespace AGXUnityTesting.Runtime
         m_dispose = dispose;
         try {
           Own( new agx.AutoInit() );
-          var bundles = Own( new std.StringVector( new[] { Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) );
+          var bundles = Own( new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) );
           var context = Own( new openplx.Core.Api.OpenPlxContext( bundles ) );
           agxOpenPLXSWIG.register_bundles( context );
           var source = new StringBuilder( "PerformanceScene is Physics3D.System:\n  world is Physics3D.Interactions.MateConnector\n" );

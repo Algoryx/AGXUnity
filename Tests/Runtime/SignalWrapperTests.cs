@@ -10,6 +10,9 @@ namespace AGXUnityTesting.Runtime
 {
   public class SignalWrapperTests
   {
+    private static string ModelPath( string file ) =>
+      OpenPLXImporter.TransformOpenPLXPath( OpenPLXTests.TestDataFolder + "/" + file );
+
     private sealed class NativeLidarFixture : IDisposable
     {
       private readonly List<IDisposable> m_owned = new List<IDisposable>();
@@ -22,12 +25,11 @@ namespace AGXUnityTesting.Runtime
       public NativeLidarFixture( string model = "LidarSignalWrapperTestScene" )
       {
         Own( new agx.AutoInit() );
-        var bundles = Own( new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) );
+        var bundles = Own( new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) );
         var context = Own( new openplx.Core.Api.OpenPlxContext( bundles ) );
         agxOpenPLXSWIG.register_bundles( context );
         agxOpenPLXSWIG.register_plugins( context, null );
-        var file = model == "LidarSignalWrapperTestScene" ? "lidar_signal_wrappers_test.openplx" : "signal_wrappers_test.openplx";
-        Root = Own( CoreSWIG.loadModelFromFile( System.IO.Path.GetFullPath( "Assets/AGXUnity/" + file ), model, context ) );
+        Root = Own( CoreSWIG.loadModelFromFile( ModelPath( OpenPLXTests.LidarSignalFixture ), model, context ) );
         Assert.That( context.hasErrors(), Is.False );
         Assert.That( Root, Is.Not.Null );
         var frame = Own( new agx.Frame() );
@@ -189,12 +191,12 @@ namespace AGXUnityTesting.Runtime
     public void BundledMotorDeclarationsResolveAndFlushToTheNativeController( string declaration )
     {
       using ( var initialization = new agx.AutoInit() )
-      using ( var bundles = new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) )
+      using ( var bundles = new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) )
       using ( var context = new openplx.Core.Api.OpenPlxContext( bundles ) ) {
         agxOpenPLXSWIG.register_bundles( context );
         agxOpenPLXSWIG.register_plugins( context, null );
         using ( var root = CoreSWIG.loadModelFromFile(
-          System.IO.Path.GetFullPath( "Assets/AGXUnity/Tests/Runtime/Test Resources/TestBundle/motor_signal.openplx" ), "SignalScene", context ) ) {
+          ModelPath( "TestBundle/motor_signal.openplx" ), "SignalScene", context ) ) {
           Assert.That( context.hasErrors(), Is.False );
           Assert.That( root, Is.Not.Null );
           var objectMap = new Dictionary<string, openplx.Core.Object>();
@@ -235,12 +237,12 @@ namespace AGXUnityTesting.Runtime
     public void ImportedInterfaceAliasesResolveToTheirNativeSignals()
     {
       using ( var initialization = new agx.AutoInit() )
-      using ( var bundles = new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) )
+      using ( var bundles = new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) )
       using ( var context = new openplx.Core.Api.OpenPlxContext( bundles ) ) {
         agxOpenPLXSWIG.register_bundles( context );
         agxOpenPLXSWIG.register_plugins( context, null );
         var root = CoreSWIG.loadModelFromFile(
-          System.IO.Path.GetFullPath( "Assets/AGXUnity/Tests/Runtime/Test Resources/split_signal_interfaces.openplx" ),
+          ModelPath( "split_signal_interfaces.openplx" ),
           "SignalWrapperTestScene", context );
         Assert.That( context.hasErrors(), Is.False );
         Assert.That( root, Is.Not.Null );
@@ -279,12 +281,12 @@ namespace AGXUnityTesting.Runtime
     public void LidarSceneExposesTheConfiguredPackedSamplesThroughItsInterface()
     {
       using ( var initialization = new agx.AutoInit() )
-      using ( var bundles = new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) )
+      using ( var bundles = new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) )
       using ( var context = new openplx.Core.Api.OpenPlxContext( bundles ) ) {
         agxOpenPLXSWIG.register_bundles( context );
         agxOpenPLXSWIG.register_plugins( context, null );
         var root = CoreSWIG.loadModelFromFile(
-          System.IO.Path.GetFullPath( "Assets/AGXUnity/lidar_signal_wrappers_test.openplx" ), "LidarSignalWrapperTestScene", context );
+          ModelPath( OpenPLXTests.LidarSignalFixture ), "LidarSignalWrapperTestScene", context );
         Assert.That( context.hasErrors(), Is.False );
         Assert.That( root, Is.Not.Null );
         var lidar = root.getObject( "lidar" ) as openplx.Sensors.PulsedLidarLogic;
@@ -484,7 +486,7 @@ namespace AGXUnityTesting.Runtime
     public void VectorConveniencesUseActualNativeSignalSchemas( Type signalType, Type vectorType, string shape )
     {
       using ( var initialization = new agx.AutoInit() )
-      using ( var bundles = new std.StringVector( new[] { System.IO.Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) )
+      using ( var bundles = new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) )
       using ( var context = new openplx.Core.Api.OpenPlxContext( bundles ) ) {
         agxOpenPLXSWIG.register_bundles( context );
         var model = signalType.FullName.Substring( "openplx.".Length );

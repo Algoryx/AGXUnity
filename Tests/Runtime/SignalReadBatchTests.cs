@@ -2,7 +2,6 @@ using AGXUnity.IO.OpenPLX;
 using NUnit.Framework;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using UnityEngine;
 using Input = openplx.Physics.Signals.Input;
 using Output = openplx.Physics.Signals.Output;
@@ -22,7 +21,7 @@ namespace AGXUnityTesting.Runtime
       {
         try {
           Own( new agx.AutoInit() );
-          var bundles = Own( new std.StringVector( new[] { Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } ) );
+          var bundles = Own( new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs ) );
           var context = Own( new openplx.Core.Api.OpenPlxContext( bundles ) );
           agxOpenPLXSWIG.register_bundles( context );
           Root = Own( CoreSWIG.loadModelFromString( @"BatchScene is Physics3D.System:
@@ -111,10 +110,10 @@ namespace AGXUnityTesting.Runtime
     public void SignalRoutingWithAndWithoutMultipleInterfaces( bool hasInterfaces )
     {
       using var initialization = new agx.AutoInit();
-      using var bundles = new std.StringVector( new[] { Path.GetFullPath( "Assets/AGXUnity/OpenPLX" ) } );
+      using var bundles = new std.StringVector( OpenPLXImporter.OpenPLXBundlesDirs );
       using var context = new openplx.Core.Api.OpenPlxContext( bundles );
       agxOpenPLXSWIG.register_bundles( context );
-      var file = Path.GetFullPath( "Assets/AGXUnity/Tests/Runtime/Test Resources/multiple_signal_interfaces.openplx" );
+      var file = OpenPLXImporter.TransformOpenPLXPath( OpenPLXTests.TestDataFolder + "/multiple_signal_interfaces.openplx" );
       using var root = CoreSWIG.loadModelFromFile( file, hasInterfaces ? "MultiInterfaceScene" : "StandaloneScene", context );
       Assert.That( context.hasErrors(), Is.False );
       Assert.That( root, Is.Not.Null );

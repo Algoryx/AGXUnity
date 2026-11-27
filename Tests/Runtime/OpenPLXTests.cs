@@ -39,7 +39,8 @@ namespace AGXUnityTesting.Runtime
       OpenPLXSettings.Instance.AdditionalBundleDirs = m_originalAdditionalBundleDirs;
     }
 
-    private string TestDataFolder => "Assets/AGXUnity/Tests/Runtime/Test Resources";
+    internal const string TestDataFolder = "Assets/AGXUnity/Tests/Runtime/Test Resources";
+    internal const string LidarSignalFixture = "lidar_signal_wrappers_test.openplx";
     private T FindComponentByName<T>( string name ) where T : MonoBehaviour
     {
       var go = GameObject.Find(name);
@@ -513,7 +514,7 @@ namespace AGXUnityTesting.Runtime
     public IEnumerator TestLidarInterfaceReadsLiveSamplesAndInvalidatesAliasesOnDestroy()
     {
       var instance = OpenPLXImporter.ImportOpenPLXFile<GameObject>(
-        "Assets/AGXUnity/lidar_signal_wrappers_test.openplx" );
+        TestDataFolder + "/" + LidarSignalFixture );
       Assert.That( instance, Is.Not.Null );
       try {
         var signals = instance.GetComponent<OpenPLXSignals>().GetInitialized<OpenPLXSignals>();
@@ -550,7 +551,7 @@ namespace AGXUnityTesting.Runtime
     public IEnumerator TestDynamicLidarReaderUsesTheSignalInterface()
     {
       var instance = OpenPLXImporter.ImportOpenPLXFile<GameObject>(
-        "Assets/AGXUnity/lidar_signal_wrappers_test.openplx" );
+        TestDataFolder + "/" + LidarSignalFixture );
       Assert.That( instance, Is.Not.Null );
       try {
         yield return null;
@@ -591,7 +592,7 @@ namespace AGXUnityTesting.Runtime
     private IEnumerator CheckImportedLidarOutputSizing( float scansPerStep, bool expectPartialScans )
     {
       var instance = OpenPLXImporter.ImportOpenPLXFile<GameObject>(
-        "Assets/AGXUnity/lidar_signal_wrappers_test.openplx" );
+        TestDataFolder + "/" + LidarSignalFixture );
       Assert.That( instance, Is.Not.Null );
       try {
         var sensor = instance.GetComponentInChildren<LidarSensor>();
@@ -643,15 +644,11 @@ namespace AGXUnityTesting.Runtime
     [UnityTest]
     public IEnumerator TestSignalInterfacesOnSerializedRootStartup()
     {
-#if UNITY_EDITOR
-      var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>( TestDataFolder + "/split_signal_interfaces.openplx" );
-      Assert.NotNull( asset, "The signal wrapper test asset must be imported." );
-
-      var parent = new GameObject( "Inactive signal prototype" );
-      parent.SetActive( false );
+      var prototype = OpenPLXImporter.ImportOpenPLXFile<GameObject>( TestDataFolder + "/split_signal_interfaces.openplx" );
+      Assert.NotNull( prototype, "The signal wrapper test model must be imported." );
+      prototype.SetActive( false );
       GameObject instance = null;
       try {
-        var prototype = Object.Instantiate( asset, parent.transform );
         var driver = prototype.AddComponent<Aux.SignalInterfaceTestDriver>();
         var expected = new Vector3( 1, 2, 3 );
         driver.TargetLinearVelocity = expected;
@@ -659,6 +656,7 @@ namespace AGXUnityTesting.Runtime
         // Clone with the driver already attached, as when loading a saved
         // scene. OnEnable runs before every imported child has started.
         instance = Object.Instantiate( prototype );
+        instance.SetActive( true );
         yield return null;
         yield return null;
         Assert.That( instance.GetComponent<OpenPLXRoot>().State, Is.EqualTo( ScriptComponent.States.INITIALIZED ) );
@@ -684,11 +682,8 @@ namespace AGXUnityTesting.Runtime
       }
       finally {
         Object.Destroy( instance );
-        Object.Destroy( parent );
+        Object.Destroy( prototype );
       }
-#else
-      yield break;
-#endif
     }
 
     [UnityTest]
