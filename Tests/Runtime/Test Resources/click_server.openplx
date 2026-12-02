@@ -1,0 +1,24 @@
+ClickPendulum is Physics3D.System:
+    world is Physics3D.Interactions.MateConnector:
+        main_axis: Math.Vec3.Y_AXIS()
+        normal: Math.Vec3.X_AXIS()
+    rod is Physics3D.Bodies.RigidBody:
+        inertia.mass: 1
+        geometry is Physics3D.Geometries.Box:
+            size: Math.Vec3.from_xyz(0.1, 0.1, 1)
+        pivot is Physics3D.Interactions.MateConnector:
+            position.z: -0.5
+            main_axis: Math.Vec3.Y_AXIS()
+            normal: Math.Vec3.X_AXIS()
+    hinge is Physics3D.Interactions.Hinge:
+        connectors: [world, rod.pivot]
+    motor is Physics3D.Interactions.RotationalVelocityMotor:
+        connectors: hinge.connectors
+    controls is Physics.Signals.SignalInterface:
+        enable: true
+        angle_output is Physics.Signals.AngleOutput reference: hinge.angle_output
+        velocity_input is Physics.Signals.AngularVelocity1DInput reference: motor.target_angular_velocity_input
+    server is Control.Network.TcpServer:
+        address: "127.0.0.1"
+        port: 5555
+        interface becomes Physics.Signals.SignalInterface: controls

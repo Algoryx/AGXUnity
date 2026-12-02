@@ -90,11 +90,26 @@ namespace AGXUnity.IO.OpenPLX
 
       var signals = Data.RootNode.AddComponent<OpenPLXSignals>();
       MapSignals( obj, signals, obj.getName() );
+      MapServers( obj, obj );
 
       if ( Options.RotateUp )
         Data.RootNode.transform.rotation = Quaternion.FromToRotation( Vector3.forward, Vector3.up );
 
       return Data.RootNode;
+    }
+
+    private void MapServers( Object obj, Object root )
+    {
+      if ( obj is openplx.Control.Network.Server server ) {
+        var prefix = root.getName() + ".";
+        var declaration = obj.getName();
+        var node = Data.CreateGameObject( declaration.StartsWith( prefix, StringComparison.Ordinal ) ? declaration.Substring( prefix.Length ) : declaration );
+        node.transform.SetParent( Data.RootNode.transform, false );
+        node.AddComponent<OpenPLXClickServer>().ImportSettings( server, root );
+        return;
+      }
+      foreach ( var entry in obj.getNonReferenceEntries<Object>() )
+        MapServers( entry.Value, root );
     }
 
     private void MapSignals( Object obj, OpenPLXSignals signals, string prefix = "" )

@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: c2b938d69cba4546bfabfe2ab89a4bca
+ScriptedImporter:
+  internalIDToNameTable: []
+  externalObjects: {}
+  serializedVersion: 2
+  assetBundleName:
+  assetBundleVariant:
+  script: {fileID: 11500000, guid: 2e722c612d1981948a75b738d33c88a3, type: 3}
+  declaredModels:
+  - ClickPendulum
+  ImportedModel: Default
+  SkipImport: 0

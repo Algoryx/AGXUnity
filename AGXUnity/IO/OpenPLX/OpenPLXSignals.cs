@@ -176,6 +176,51 @@ namespace AGXUnity.IO.OpenPLX
     private void Pre() => StepIO?.DispatchInputs();
     private void Post() => StepIO?.CaptureOutputs();
 
+    internal void AssertLocalInputAllowed( uint key )
+    {
+      StepIO.AssertLocalInputAllowed( key );
+    }
+
+    internal void ClaimRemoteInputs( object owner, openplx.ControlInterface serverControls )
+    {
+      lock ( HeapControlInterface )
+        ClaimRemoteInputsLocked( owner, serverControls );
+    }
+
+    private void ClaimRemoteInputsLocked( object owner, openplx.ControlInterface serverControls )
+    {
+      var owned = new HashSet<uint>();
+      using var serverKeys = serverControls.lookup_input_control_keys();
+      using var resolved = serverControls.resolve_input_keys( serverKeys );
+      foreach ( var key in resolved ) {
+        using var control = serverControls.lookup_detached_control( key );
+        var localKey = ControlInterface.lookup_control_key_from_uuid( control.get_uuid() );
+        if ( localKey != openplx.ControlInterface.INVALID_KEY )
+          owned.Add( localKey );
+      }
+      // Local virtual controls can reach a remotely owned physical input even
+      // when their own alias is outside the server's selected interface.
+      using var all = ControlInterface.lookup_input_control_keys();
+      using var requested = new std.UInt32Vector();
+      var blocked = new HashSet<uint>( owned );
+      foreach ( var key in all ) {
+        requested.Clear();
+        requested.Add( key );
+        using var dependencies = ControlInterface.resolve_input_keys( requested );
+        if ( dependencies.Any( dependency => owned.Contains( dependency ) ) )
+          blocked.Add( key );
+      }
+      StepIO.SetRemoteInputs( owner, blocked );
+    }
+
+    internal void ReleaseRemoteInputs( object owner )
+    {
+      var heap = HeapControlInterface;
+      if ( heap != null )
+        lock ( heap )
+          StepIO?.ReleaseRemoteInputs( owner );
+    }
+
     internal void RegisterSignal( string signal, Input openPLXSignal ) => m_inputs.Add( new InputTarget( signal, openPLXSignal ) );
     internal void RegisterSignal( string signal, Output openPLXSignal ) => m_outputs.Add( new OutputSource( signal, openPLXSignal ) );
     internal void RegisterInterface( SignalInterface sigInterface )

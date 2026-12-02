@@ -37,6 +37,9 @@ namespace AGXUnity.IO.OpenPLX
     private readonly List<uint> m_unusedOutputs = new List<uint>();
     private readonly Dictionary<uint, PendingInput> m_inputs = new Dictionary<uint, PendingInput>();
     private readonly HashSet<uint> m_pending = new HashSet<uint>();
+    private readonly HashSet<uint> m_remoteInputs = new HashSet<uint>();
+    private readonly Dictionary<object, HashSet<uint>> m_remoteOwners = new Dictionary<object, HashSet<uint>>();
+    private readonly object m_defaultRemoteOwner = new object();
     private readonly List<(DetachedControl Control, Marshalling Original, Marshalling View)> m_inputViews =
       new List<(DetachedControl, Marshalling, Marshalling)>();
     private byte[] m_inputPacket = Array.Empty<byte>();
@@ -57,6 +60,7 @@ namespace AGXUnity.IO.OpenPLX
 
     public void QueueInput<T>( uint key, SignalTransfer<T> transfer, T value )
     {
+      AssertLocalInputAllowed( key );
       var size = transfer.Stage( value );
       if ( !m_inputs.TryGetValue( key, out var input ) )
         m_inputs.Add( key, input = new PendingInput() );
@@ -66,6 +70,38 @@ namespace AGXUnity.IO.OpenPLX
       input.Size = size;
       input.Layout = transfer;
       m_pending.Add( key );
+    }
+
+    public void AssertLocalInputAllowed( uint key )
+    {
+      if ( m_remoteInputs.Contains( key ) )
+        throw new InvalidOperationException( "The OpenPLX Click client owns this input. Disable the server before writing it locally." );
+    }
+
+    public void SetRemoteInputs( IEnumerable<uint> keys )
+      => SetRemoteInputs( m_defaultRemoteOwner, keys );
+
+    public void SetRemoteInputs( object owner, IEnumerable<uint> keys )
+    {
+      m_remoteOwners[ owner ] = new HashSet<uint>( keys );
+      RebuildRemoteInputs();
+    }
+
+    private void RebuildRemoteInputs()
+    {
+      m_remoteInputs.Clear();
+      foreach ( var keys in m_remoteOwners.Values )
+        m_remoteInputs.UnionWith( keys );
+      foreach ( var key in m_remoteInputs )
+        CancelInput( key );
+    }
+
+    public void ReleaseRemoteInputs() => ReleaseRemoteInputs( m_defaultRemoteOwner );
+
+    public void ReleaseRemoteInputs( object owner )
+    {
+      if ( m_remoteOwners.Remove( owner ) )
+        RebuildRemoteInputs();
     }
 
     public void CancelInput( uint key )
@@ -256,6 +292,8 @@ namespace AGXUnity.IO.OpenPLX
       m_keys.Dispose();
       m_outputs.Clear();
       m_pending.Clear();
+      m_remoteInputs.Clear();
+      m_remoteOwners.Clear();
       m_inputs.Clear();
       m_inputPacket = Array.Empty<byte>();
     }

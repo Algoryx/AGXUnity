@@ -193,9 +193,12 @@ namespace AGXUnity.IO.OpenPLX
     /// <summary>Stages the value for the next simulation step. The latest value for an input wins.</summary>
     public void Write( T value )
     {
-      lock ( m_heap )
-        if ( IsValid() )
+      lock ( m_heap ) {
+        if ( IsValid() ) {
+          m_input.SignalRoot.AssertLocalInputAllowed( m_key );
           m_input.SignalRoot.StepIO.QueueInput( m_key, m_transfer, value );
+        }
+      }
     }
 
     /// <summary>Applies the value now and replaces any queued value for this input.</summary>
@@ -204,6 +207,7 @@ namespace AGXUnity.IO.OpenPLX
       lock ( m_heap ) {
         if ( !IsValid() )
           return;
+        m_input.SignalRoot.AssertLocalInputAllowed( m_key );
         // Sized preparation allocates heap-owned storage as well as adjusting
         // the marshalling metadata for the payload.
         using ( var marshalling = m_arrayInput != null ? m_arrayInput.Prepare( m_transfer.WriteCapacity( value ) ) :

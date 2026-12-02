@@ -512,9 +512,20 @@ namespace AGXUnity
     /// </remarks>
     public void DoStep()
     {
+      if ( IO.OpenPLX.OpenPLXClickServer.HasSteppingAuthority )
+        throw new InvalidOperationException( "The OpenPLX Click client owns simulation stepping. Disable its server to restore local control." );
       if ( AutoSteppingMode != AutoSteppingModes.Disabled )
         Debug.LogWarning( "Explicit call to Simulation.DoStep() when auto stepping mode is enabled.", this );
 
+      DoStepInternal();
+    }
+
+    internal void DoRemoteStep( IO.OpenPLX.OpenPLXClickServer owner )
+    {
+      if ( !IO.OpenPLX.OpenPLXClickServer.IsSoleOwner( owner ) )
+        throw new InvalidOperationException( "Only the single active OpenPLX Click server may step this simulation." );
+      if ( GetInitialized<Simulation>() == null || !NativeHandler.Instance.HasValidLicense )
+        throw new InvalidOperationException( "The Click-controlled simulation is not initialized with a valid AGX license." );
       DoStepInternal();
     }
 
@@ -616,6 +627,8 @@ namespace AGXUnity
 
     private void FixedUpdate()
     {
+      if ( IO.OpenPLX.OpenPLXClickServer.HasSteppingAuthority )
+        return;
       var doFixedStep = AutoSteppingMode == AutoSteppingModes.FixedUpdate &&
                         (
                           // First time step.
@@ -634,6 +647,10 @@ namespace AGXUnity
 
     private void Update()
     {
+      if ( IO.OpenPLX.OpenPLXClickServer.HasSteppingAuthority ) {
+        m_stepForwardTimer.reset();
+        return;
+      }
       // Resetting timer during AutoSteppingMode == FixedUpdate, flagging
       // that next call to FixedUpdate may step the simulation.
       if ( AutoSteppingMode != AutoSteppingModes.Update ) {
