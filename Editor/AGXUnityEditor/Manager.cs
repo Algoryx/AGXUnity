@@ -657,8 +657,11 @@ namespace AGXUnityEditor
       // If the active tool is hiding the position/rotation/scale handles
       // we ignore this 'auto-hiding'.
       if ( !ToolManager.IsHidingDefaultTools ) {
-        bool mouseOverHierarchy = EditorWindow.mouseOverWindow != null &&
-                                  EditorWindow.mouseOverWindow.GetType().FullName == "UnityEditor.SceneHierarchyWindow";
+        var windowType = EditorWindow.mouseOverWindow?.GetType().FullName;
+        bool mouseOverHierarchy =
+          windowType == "UnityEditor.SceneHierarchyWindow" ||
+          windowType == "Unity.Hierarchy.Editor.HierarchyWindow";
+
 
         // Assigns and saves 'state' in editor data for game object with OnSelectionProxy.
         // If OnSelectionProxy is present the given state is returned.
