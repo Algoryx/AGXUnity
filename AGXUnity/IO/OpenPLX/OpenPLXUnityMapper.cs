@@ -109,7 +109,7 @@ namespace AGXUnity.IO.OpenPLX
         return;
       }
       foreach ( var entry in obj.getNonReferenceEntries<Object>() )
-        MapServers( entry.Value, root );
+        MapServers( entry.Item2, root );
     }
 
     private void MapSignals( Object obj, OpenPLXSignals signals, string prefix = "" )

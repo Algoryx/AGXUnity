@@ -130,12 +130,13 @@ Scene is Physics3D.System:
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( start ) );
         Assert.Throws<InvalidOperationException>( () => simulation.DoStep() );
 
-        var port = Regex.Match( server.ExportJson(), "\"tcp_port\"\\s*:\\s*(\\d+)" );
+        var metadata = server.ExportJson();
+        var port = Regex.Match( metadata, "\"tcp_port\"\\s*:\\s*(\\d+)" );
         Assert.That( port.Success, Is.True );
         client = new TcpClient { NoDelay = true };
         client.Connect( IPAddress.Loopback, int.Parse( port.Groups[ 1 ].Value ) );
         var stream = client.GetStream();
-        stream.Write( new byte[] { 0, 0, 0, 1, 0 }, 0, 5 );
+        SendConnect( stream, metadata, 1 );
         yield return ReceivePacket( client );
         Assert.That( server.Status, Is.EqualTo( OpenPLXClickServer.ServerStatus.Connected ) );
 
@@ -159,14 +160,17 @@ Scene is Physics3D.System:
           yield return null;
         }
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
+        metadata = server.ExportJson();
+        port = Regex.Match( metadata, "\"tcp_port\"\\s*:\\s*(\\d+)" );
+        Assert.That( port.Success, Is.True );
         client = new TcpClient { NoDelay = true };
         client.Connect( IPAddress.Loopback, int.Parse( port.Groups[ 1 ].Value ) );
         stream = client.GetStream();
-        stream.Write( new byte[] { 0, 0, 0, 1, 0 }, 0, 5 );
+        SendConnect( stream, metadata, 2 );
         yield return ReceivePacket( client );
         Assert.That( server.Status, Is.EqualTo( OpenPLXClickServer.ServerStatus.Connected ) );
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
-        SendInput( stream, false );
+        SendInput( stream, false, 2 );
         yield return ReceivePacket( client );
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
 
@@ -185,11 +189,23 @@ Scene is Physics3D.System:
 
     // This fixture has one scalar velocity input. Production clients use the
     // OpenPLX API; explicit packets here exercise the Unity/native integration.
-    private static void SendInput( NetworkStream stream, bool step )
+    private static void SendConnect( NetworkStream stream, string metadata, ulong session )
     {
-      var bytes = new byte[ 1 + sizeof( uint ) + sizeof( double ) ];
+      var instance = Regex.Match( metadata, "\"server_instance_id\"\\s*:\\s*(\\d+)" );
+      Assert.That( instance.Success, Is.True );
+      var bytes = new byte[ 4 + 17 ];
+      bytes[ 3 ] = 17;
+      Buffer.BlockCopy( BitConverter.GetBytes( session ), 0, bytes, 5, sizeof( ulong ) );
+      Buffer.BlockCopy( BitConverter.GetBytes( ulong.Parse( instance.Groups[ 1 ].Value ) ), 0, bytes, 13, sizeof( ulong ) );
+      stream.Write( bytes, 0, bytes.Length );
+    }
+
+    private static void SendInput( NetworkStream stream, bool step, ulong session = 1 )
+    {
+      var bytes = new byte[ 9 + sizeof( uint ) + sizeof( double ) ];
       bytes[ 0 ] = step ? (byte)2 : (byte)4;
-      Buffer.BlockCopy( BitConverter.GetBytes( 0.5 ), 0, bytes, 5, sizeof( double ) );
+      Buffer.BlockCopy( BitConverter.GetBytes( session ), 0, bytes, 1, sizeof( ulong ) );
+      Buffer.BlockCopy( BitConverter.GetBytes( 0.5 ), 0, bytes, 13, sizeof( double ) );
       stream.Write( bytes, 0, bytes.Length );
     }
 

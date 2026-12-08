@@ -19,7 +19,18 @@ public class OpenPLXSignalsTool : CustomTargetTool
     m_rootDecl = OpenPLXSignals.Root?.RootDeclaration ?? string.Empty;
   }
 
-  private void RenderSignalList( IEnumerable<SignalEndpoint> endpoints, int prefixEndIndex = 0 )
+  private static string GetSignalPrefix( string rootDeclaration, string interfaceName = null )
+  {
+    return ( string.IsNullOrEmpty( rootDeclaration ) ? string.Empty : rootDeclaration + "." ) +
+           ( string.IsNullOrEmpty( interfaceName ) ? string.Empty : interfaceName + "." );
+  }
+
+  private static string GetSignalDisplayName( string name, string prefix )
+  {
+    return name.StartsWith( prefix, System.StringComparison.Ordinal ) ? name.Substring( prefix.Length ) : name;
+  }
+
+  private void RenderSignalList( IEnumerable<SignalEndpoint> endpoints, string prefix )
   {
     var style = new GUIStyle(InspectorGUISkin.Instance.Label);
     style.alignment = TextAnchor.MiddleRight;
@@ -32,7 +43,7 @@ public class OpenPLXSignalsTool : CustomTargetTool
     foreach ( var endpoint in endpoints ) {
       GUILayout.BeginHorizontal();
 
-      var name = endpoint.Name[ prefixEndIndex.. ];
+      var name = GetSignalDisplayName( endpoint.Name, prefix );
 
       EditorGUILayout.LabelField( name );
 
@@ -59,14 +70,15 @@ public class OpenPLXSignalsTool : CustomTargetTool
       foreach ( var sigInt in OpenPLXSignals.Interfaces ) {
         // Interface names are already relative to the root, including the
         // path of any enclosing model.
-        var signalInterfaceName = sigInt.Path + "." + sigInt.Name;
+        var signalPrefix = GetSignalPrefix( m_rootDecl, sigInt.Name );
+        var signalInterfaceName = signalPrefix.TrimEnd( '.' );
         var intPrefix = "signal_interfaces_" + signalInterfaceName;
         if ( InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, intPrefix, entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( signalInterfaceName, true ) ) ) {
           using var sigIntIndent = new InspectorGUI.IndentScope();
           if ( sigInt.Inputs.Count > 0 && InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, intPrefix + "_inputs", entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( "Inputs", false ) ) )
-            RenderSignalList( sigInt.Inputs, signalInterfaceName.Length + 1 );
+            RenderSignalList( sigInt.Inputs, signalPrefix );
           if ( sigInt.Outputs.Count > 0 && InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, intPrefix + "_outputs", entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( "Outputs", false ) ) )
-            RenderSignalList( sigInt.Outputs, signalInterfaceName.Length + 1 );
+            RenderSignalList( sigInt.Outputs, signalPrefix );
         }
       }
     }
@@ -75,9 +87,9 @@ public class OpenPLXSignalsTool : CustomTargetTool
       GUILayout.Label( $"Root object prefix omitted for brevity: <b>{m_rootDecl}</b>", InspectorGUISkin.Instance.Label );
       using var indent = new InspectorGUI.IndentScope();
       if ( InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, "input_signal_foldout", entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( "Inputs", false ) ) )
-        RenderSignalList( OpenPLXSignals.Inputs, m_rootDecl.Length + 1 );
+        RenderSignalList( OpenPLXSignals.Inputs, GetSignalPrefix( m_rootDecl ) );
       if ( InspectorGUI.Foldout( EditorData.Instance.GetData( OpenPLXSignals, "output_signal_foldout", entry => entry.Bool = true ), AGXUnity.Utils.GUI.MakeLabel( "Outputs", false ) ) )
-        RenderSignalList( OpenPLXSignals.Outputs, m_rootDecl.Length + 1 );
+        RenderSignalList( OpenPLXSignals.Outputs, GetSignalPrefix( m_rootDecl ) );
     }
   }
 }

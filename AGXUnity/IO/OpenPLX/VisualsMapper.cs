@@ -203,7 +203,17 @@ namespace AGXUnity.IO.OpenPLX
       int channels = format + 1;
 
       var numBytes = height * width * channels;
-      byte[] srcData = System.Convert.FromBase64String( texData.data() );
+      using var payload = texData.getDynamic( "data" );
+      byte[] srcData = null;
+      if ( payload.isString() )
+        srcData = Convert.FromBase64String( payload.asString() );
+      else if ( payload.isBlobHandle() ) {
+        using var store = Data.ImportContext?.getBlobStore();
+        using var handle = payload.asBlobHandle();
+        srcData = ReadBlob( store, handle );
+      }
+      if ( srcData == null || srcData.Length < numBytes )
+        throw new InvalidOperationException( $"Texture '{texData.getName()}' has missing or incomplete pixel data." );
       byte[] data = new byte[numBytes];
       for ( int y = 0; y < height; y++ ) {
         int srcOffset = y * width * channels;

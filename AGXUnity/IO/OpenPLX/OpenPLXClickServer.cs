@@ -145,7 +145,7 @@ namespace AGXUnity.IO.OpenPLX
         throw new InvalidOperationException( "Enable the server in Play Mode before retrying." );
       if ( State == States.INITIALIZED )
         StartServer();
-      else if ( GetInitialized() == null )
+      else if ( GetInitialized<OpenPLXClickServer>() == null )
         ReportFailure( "AGX could not initialize the Click server. Check the native runtime and license configuration." );
     }
 
@@ -206,6 +206,8 @@ namespace AGXUnity.IO.OpenPLX
       }
       try {
         if ( m_server.state() != openplx.ControlProtocolState.Connected ) {
+          if ( m_server.state() == openplx.ControlProtocolState.Disconnected && string.IsNullOrEmpty( LastError ) )
+            Status = ServerStatus.WaitingForClient;
           if ( m_server.poll_connect() ) {
             Status = ServerStatus.Connected;
             LastError = "";
@@ -235,9 +237,15 @@ namespace AGXUnity.IO.OpenPLX
 
     private void RecoverConnection()
     {
-      ReportFailure( $"OpenPLX Click exchange failed ({m_server.error_code()}). Physics remains paused; waiting for a replacement client." );
-      if ( !m_server.disconnect() )
-        ReleaseNativeResources( false );
+      var message = $"OpenPLX Click exchange failed ({m_server.error_code()}). Physics remains paused; export current metadata for a replacement client.";
+      ReportFailure( message );
+      // Native protocol Error states are terminal. Recreate only the transport
+      // and controls, retaining the imported physics model and input ownership.
+      StartServer();
+      if ( m_server != null ) {
+        Status = ServerStatus.Error;
+        LastError = message;
+      }
     }
 
     private void ReportFailure( string message )
