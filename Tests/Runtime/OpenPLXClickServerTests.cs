@@ -3,6 +3,7 @@ using AGXUnity.IO.OpenPLX;
 using NUnit.Framework;
 using System;
 using System.Collections;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
@@ -13,6 +14,26 @@ namespace AGXUnityTesting.Runtime
 {
   public class OpenPLXClickServerTests
   {
+    [Test, Platform( "Win" )]
+    public void MetadataReplacementIsAtomicAndCleansUpAfterWriteFailure()
+    {
+      var directory = Path.Combine( Path.GetTempPath(), "click-export-" + Guid.NewGuid().ToString( "N" ) );
+      var path = Path.Combine( directory, "server.json" );
+      try {
+        OpenPLXClickServer.WriteMetadataFile( path, "first native JSON" );
+        using ( var locked = new FileStream( path, FileMode.Open, FileAccess.Read, FileShare.None ) )
+          Assert.Throws<IOException>( () => OpenPLXClickServer.WriteMetadataFile( path, "replacement native JSON" ) );
+        Assert.That( File.ReadAllText( path ), Is.EqualTo( "first native JSON" ) );
+        Assert.That( Directory.GetFiles( directory ), Has.Length.EqualTo( 1 ), "A failed replacement must remove its temporary file." );
+        OpenPLXClickServer.WriteMetadataFile( path, "replacement native JSON" );
+        Assert.That( File.ReadAllText( path ), Is.EqualTo( "replacement native JSON" ) );
+      }
+      finally {
+        if ( File.Exists( path ) ) File.Delete( path );
+        if ( Directory.Exists( directory ) ) Directory.Delete( directory );
+      }
+    }
+
     private const string Source = @"
 Scene is Physics3D.System:
     with Physics.Signals.AngleInputTrait
@@ -117,6 +138,7 @@ Scene is Physics3D.System:
       GameObject model = null;
       OpenPLXClickServer server = null;
       TcpClient client = null;
+      var metadataPath = Path.Combine( Application.temporaryCachePath, "click-metadata-" + Guid.NewGuid().ToString( "N" ), "server-controls.json" );
       try {
         simulation.AutoSteppingMode = Simulation.AutoSteppingModes.FixedUpdate;
         model = OpenPLXImporter.ImportOpenPLXFile<GameObject>( OpenPLXTests.TestDataFolder + "/click_server.openplx" );
@@ -124,13 +146,17 @@ Scene is Physics3D.System:
         server = model.GetComponentInChildren<OpenPLXClickServer>();
         Assert.That( server, Is.Not.Null );
         server.Port = 0;
+        server.MetadataFilePath = metadataPath;
         yield return null;
         yield return new WaitForSecondsRealtime( 0.1f );
         Assert.That( server.Status, Is.EqualTo( OpenPLXClickServer.ServerStatus.WaitingForClient ) );
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( start ) );
         Assert.Throws<InvalidOperationException>( () => simulation.DoStep() );
 
-        var metadata = server.ExportJson();
+        Assert.That( File.Exists( metadataPath ), Is.True, "Startup must publish runtime metadata automatically." );
+        var metadata = File.ReadAllText( metadataPath );
+        Assert.That( metadata, Is.EqualTo( server.ExportJson() ) );
+        var firstMetadata = metadata;
         var port = Regex.Match( metadata, "\"tcp_port\"\\s*:\\s*(\\d+)" );
         Assert.That( port.Success, Is.True );
         client = new TcpClient { NoDelay = true };
@@ -160,7 +186,9 @@ Scene is Physics3D.System:
           yield return null;
         }
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
-        metadata = server.ExportJson();
+        metadata = File.ReadAllText( metadataPath );
+        Assert.That( metadata, Is.EqualTo( server.ExportJson() ), "Recovery must replace the metadata file before accepting another client." );
+        Assert.That( metadata, Is.Not.EqualTo( firstMetadata ) );
         port = Regex.Match( metadata, "\"tcp_port\"\\s*:\\s*(\\d+)" );
         Assert.That( port.Success, Is.True );
         client = new TcpClient { NoDelay = true };
@@ -174,6 +202,30 @@ Scene is Physics3D.System:
         yield return ReceivePacket( client );
         Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
 
+        // An explicit restart must refresh the same file without advancing physics.
+        client.Close();
+        client = null;
+        server.RetryServer();
+        var restartedMetadata = File.ReadAllText( metadataPath );
+        Assert.That( restartedMetadata, Is.EqualTo( server.ExportJson() ) );
+        Assert.That( restartedMetadata, Is.Not.EqualTo( metadata ) );
+        Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
+
+        // An unwritable destination is a startup error and must retain step ownership.
+        server.MetadataFilePath = Path.GetDirectoryName( metadataPath );
+        LogAssert.Expect( LogType.Error, new Regex( "^Could not write Click server metadata" ) );
+        server.RetryServer();
+        Assert.That( server.Status, Is.EqualTo( OpenPLXClickServer.ServerStatus.Error ), server.LastError );
+        Assert.That( server.LastError, Does.StartWith( "Could not write Click server metadata" ) );
+        Assert.That( File.ReadAllText( metadataPath ), Is.EqualTo( restartedMetadata ) );
+        yield return new WaitForSecondsRealtime( 0.1f );
+        Assert.That( simulation.Native.getTimeStamp(), Is.EqualTo( stepped ) );
+        Assert.Throws<InvalidOperationException>( () => simulation.DoStep() );
+        server.MetadataFilePath = metadataPath;
+        server.RetryServer();
+        Assert.That( server.Status, Is.EqualTo( OpenPLXClickServer.ServerStatus.WaitingForClient ) );
+        Assert.That( File.ReadAllText( metadataPath ), Is.EqualTo( server.ExportJson() ) );
+
         server.enabled = false;
         Assert.That( simulation.AutoSteppingMode, Is.EqualTo( Simulation.AutoSteppingModes.Update ) );
         yield return new WaitForSecondsRealtime( 0.1f );
@@ -184,6 +236,9 @@ Scene is Physics3D.System:
         client?.Close();
         simulation.AutoSteppingMode = localMode;
         if ( model != null ) UnityEngine.Object.DestroyImmediate( model );
+        if ( File.Exists( metadataPath ) ) File.Delete( metadataPath );
+        if ( Directory.Exists( Path.GetDirectoryName( metadataPath ) ) )
+          Directory.Delete( Path.GetDirectoryName( metadataPath ) );
       }
     }
 

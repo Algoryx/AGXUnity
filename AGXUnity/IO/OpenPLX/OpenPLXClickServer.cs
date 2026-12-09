@@ -24,6 +24,8 @@ namespace AGXUnity.IO.OpenPLX
     [SerializeField] private string m_identifier = "agxunity-click";
     [SerializeField, Tooltip( "Path to a signal interface under the imported model. Empty exposes all inputs and enabled outputs." )]
     private string m_interfacePath = "";
+    [SerializeField, HideInInspector, Tooltip( "Runtime control metadata JSON, refreshed after every server start, restart and recovery. Relative paths are resolved against Application.persistentDataPath." )]
+    private string m_metadataFilePath = "server-controls.json";
     [SerializeField, HideInInspector] private bool m_synchronous = true;
     [SerializeField, HideInInspector] private bool m_waitForClient;
 
@@ -31,6 +33,19 @@ namespace AGXUnity.IO.OpenPLX
     public string Address { get => m_address; set => m_address = value; }
     public int Port { get => m_port; set => m_port = value; }
     public string Identifier { get => m_identifier; set => m_identifier = value; }
+    [HideInInspector] public string MetadataFilePath { get => m_metadataFilePath; set => m_metadataFilePath = value ?? ""; }
+
+    [HideInInspector]
+    public string ResolvedMetadataFilePath
+    {
+      get
+      {
+        if ( string.IsNullOrWhiteSpace( m_metadataFilePath ) )
+          throw new InvalidOperationException( "A Click server metadata file path is required." );
+        return Path.GetFullPath( Path.IsPathRooted( m_metadataFilePath ) ? m_metadataFilePath :
+                                 Path.Combine( Application.persistentDataPath, m_metadataFilePath ) );
+      }
+    }
     public string InterfacePath
     {
       get => m_interfacePath;
@@ -127,7 +142,7 @@ namespace AGXUnity.IO.OpenPLX
         signals.ClaimRemoteInputs( this, controls );
         m_signals = signals;
       }
-      catch ( Exception error ) { ReportFailure( error.Message ); }
+      catch ( System.Exception error ) { ReportFailure( error.Message ); }
     }
 
     protected override bool Initialize()
@@ -173,9 +188,16 @@ namespace AGXUnity.IO.OpenPLX
         m_server = factory.createPreparedServer( model, m_controls );
         if ( m_server == null || m_server.state() == openplx.ControlProtocolState.Error )
           throw new InvalidOperationException( "OpenPLX could not start the Click server transport." );
+        var metadataPath = ResolvedMetadataFilePath;
+        try {
+          WriteMetadataFile( metadataPath, m_server.json_handshake() );
+        }
+        catch ( System.Exception error ) {
+          throw new IOException( $"Could not write Click server metadata to '{metadataPath}': {error.Message}", error );
+        }
         Status = ServerStatus.WaitingForClient;
       }
-      catch ( Exception error ) {
+      catch ( System.Exception error ) {
         ReleaseNativeResources( false );
         ReportFailure( error.Message );
       }
@@ -228,7 +250,7 @@ namespace AGXUnity.IO.OpenPLX
         if ( step )
           Simulation.Instance.DoRemoteStep( this );
       }
-      catch ( Exception error ) {
+      catch ( System.Exception error ) {
         ReportFailure( error.Message );
         // An exception may be a handler/physics error. Do not retry it every frame.
         ReleaseNativeResources( false );
@@ -237,7 +259,7 @@ namespace AGXUnity.IO.OpenPLX
 
     private void RecoverConnection()
     {
-      var message = $"OpenPLX Click exchange failed ({m_server.error_code()}). Physics remains paused; export current metadata for a replacement client.";
+      var message = $"OpenPLX Click exchange failed ({m_server.error_code()}). Physics remains paused; restarting the server and refreshing its metadata file for a replacement client.";
       ReportFailure( message );
       // Native protocol Error states are terminal. Recreate only the transport
       // and controls, retaining the imported physics model and input ownership.
@@ -316,7 +338,29 @@ namespace AGXUnity.IO.OpenPLX
       return controls.to_json();
     }
 
-    public void ExportJson( string path ) => File.WriteAllText( path, ExportJson() );
+    public void ExportJson( string path ) => WriteMetadataFile( path, ExportJson() );
+
+    internal static void WriteMetadataFile( string path, string json )
+    {
+      path = Path.GetFullPath( path );
+      if ( Directory.Exists( path ) )
+        throw new IOException( "The metadata destination is a directory; select a JSON file path." );
+      var directory = Path.GetDirectoryName( path );
+      Directory.CreateDirectory( directory );
+      var temporaryPath = Path.Combine( directory, "." + Path.GetFileName( path ) + "." + Guid.NewGuid().ToString( "N" ) + ".tmp" );
+      try {
+        File.WriteAllText( temporaryPath, json );
+        // Publish the native JSON in one operation; readers see either complete version.
+        if ( File.Exists( path ) )
+          File.Replace( temporaryPath, path, null );
+        else
+          File.Move( temporaryPath, path );
+      }
+      finally {
+        if ( File.Exists( temporaryPath ) )
+          File.Delete( temporaryPath );
+      }
+    }
 
     internal ServerModel CreateServerModel( Object root, bool validateEndpoint = true )
     {
