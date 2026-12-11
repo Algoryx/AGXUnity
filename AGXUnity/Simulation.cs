@@ -667,6 +667,8 @@ namespace AGXUnity
 
     private void PreStepForward()
     {
+      ScriptComponent.SynchronizePendingNativeChanges();
+
       bool savePreFirstTimeStep = Application.isEditor &&
                                   SavePreFirstStep &&
                                   SavePreFirstStepPath != string.Empty &&

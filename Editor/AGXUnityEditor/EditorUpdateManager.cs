@@ -62,6 +62,8 @@ namespace AGXUnityEditor
 
     static void RunUpdates()
     {
+      ScriptComponent.SynchronizePendingNativeChanges();
+
       foreach ( var script in s_ScriptComponents )
         if ( script != null )
           script.EditorUpdate();

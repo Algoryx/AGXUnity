@@ -4,6 +4,11 @@ using UnityEngine;
 
 namespace AGXUnity.Util
 {
+  /// <summary>
+  /// Synchronizes serialized configuration with native state. ScriptComponents
+  /// implementing this interface receive deferred synchronization after OnValidate,
+  /// including in edit mode where native state may not exist yet.
+  /// </summary>
   public interface INativeSynchronizer
   {
     public void SynchronizeNative();

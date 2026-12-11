@@ -41,16 +41,17 @@ namespace AGXUnityTesting.Editor
     public void SerializedConfigurationSynchronizesUnityCameraWithoutNativeState()
     {
       var serializedSensor = new SerializedObject( m_sensor );
-      serializedSensor.FindProperty( "m_focalLength" ).floatValue = 0.05f;
-      serializedSensor.FindProperty( "m_focusDistance" ).floatValue = 3.0f;
-      serializedSensor.FindProperty( "m_fStop" ).floatValue = 2.8f;
-      serializedSensor.FindProperty( "m_sensorSize" ).vector2Value = new Vector2( 0.036f, 0.024f );
-      serializedSensor.FindProperty( "m_iso" ).intValue = 200;
-      serializedSensor.FindProperty( "m_shutterSpeed" ).floatValue = 0.01f;
-      serializedSensor.FindProperty( "m_resolution" ).vector2IntValue = new Vector2Int( 320, 200 );
+      serializedSensor.FindProperty( "m_lens.m_focalLength" ).floatValue = 0.05f;
+      serializedSensor.FindProperty( "m_lens.m_focusDistance" ).floatValue = 3.0f;
+      serializedSensor.FindProperty( "m_lens.m_fStop" ).floatValue = 2.8f;
+      serializedSensor.FindProperty( "m_photoDetector.m_sensorSize" ).vector2Value = new Vector2( 0.036f, 0.024f );
+      serializedSensor.FindProperty( "m_photoDetector.m_iso" ).intValue = 200;
+      serializedSensor.FindProperty( "m_photoDetector.m_shutterSpeed" ).floatValue = 0.01f;
+      serializedSensor.FindProperty( "m_photoDetector.m_resolution" ).vector2IntValue = new Vector2Int( 320, 200 );
       serializedSensor.ApplyModifiedPropertiesWithoutUndo();
 
-      Assert.DoesNotThrow( m_sensor.SynchronizeNative );
+      Assert.DoesNotThrow( AGXUnity.ScriptComponent.SynchronizePendingNativeChanges );
+      m_sensor.EditorUpdate();
 
       var camera = m_sensor.CameraComponent;
       Assert.That( camera.focalLength, Is.EqualTo( 50.0f ).Within( 1.0e-5f ) );

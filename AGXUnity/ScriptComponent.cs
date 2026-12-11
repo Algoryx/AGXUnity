@@ -1,5 +1,8 @@
-﻿using AGXUnity.Utils;
+﻿using AGXUnity.Util;
+using AGXUnity.Utils;
 using System;
+using System.Collections.Concurrent;
+using System.Threading;
 using UnityEngine;
 
 namespace AGXUnity
@@ -204,6 +207,40 @@ namespace AGXUnity
     protected virtual void OnApplicationQuit() { }
 
     /// <summary>
+    /// Queue serialized changes for components implementing INativeSynchronizer.
+    /// Overrides must call base.OnValidate(). This callback may run off the main thread.
+    /// </summary>
+    protected virtual void OnValidate()
+    {
+      if ( this is INativeSynchronizer &&
+           Interlocked.Exchange( ref m_nativeSynchronizationPending, 1 ) == 0 )
+        s_pendingNativeSynchronizations.Enqueue( this );
+    }
+
+    /// <summary>
+    /// Apply queued serialized changes on the main thread, before editor updates
+    /// or simulation step callbacks. In play mode, wait until initialization succeeds.
+    /// </summary>
+    public static void SynchronizePendingNativeChanges()
+    {
+      // Process only the current batch. Changes requested during synchronization
+      // and components awaiting initialization remain queued for the next update.
+      int count = s_pendingNativeSynchronizations.Count;
+      while ( count-- > 0 && s_pendingNativeSynchronizations.TryDequeue( out var component ) ) {
+        if ( component == null || component.State == States.DESTROYED )
+          continue;
+
+        if ( Application.isPlaying && component.State != States.INITIALIZED ) {
+          s_pendingNativeSynchronizations.Enqueue( component );
+          continue;
+        }
+
+        Interlocked.Exchange( ref component.m_nativeSynchronizationPending, 0 );
+        ( (INativeSynchronizer)component ).SynchronizeNative();
+      }
+    }
+
+    /// <summary>
     /// This method is called by the <see cref="AGXUnityEditor.EditorUpdateManager"/> class on every editor update.
     /// Note that this is not called during play.
     /// </summary>
@@ -211,6 +248,12 @@ namespace AGXUnity
 
     [NonSerialized]
     private uint m_uuidHash = 0u;
+
+    [NonSerialized]
+    private int m_nativeSynchronizationPending = 0;
+
+    private static readonly ConcurrentQueue<ScriptComponent> s_pendingNativeSynchronizations =
+      new ConcurrentQueue<ScriptComponent>();
   }
 
   /// <summary>

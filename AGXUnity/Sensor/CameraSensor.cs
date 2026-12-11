@@ -275,9 +275,6 @@ namespace AGXUnity.Sensor
     public bool Preview = false;
 
     [NonSerialized]
-    private bool m_configurationDirty = true;
-
-    [NonSerialized]
     private bool m_isSynchronizingConfiguration = false;
 
     [NonSerialized]
@@ -305,7 +302,8 @@ namespace AGXUnity.Sensor
 
       m_isSynchronizingConfiguration = true;
       try {
-        m_configurationDirty = false;
+        Photodetector.Bind( this );
+        Lens.Bind( this );
         Photodetector.SynchronizeNative();
         Lens.SynchronizeNative();
         EnsureRenderTexture();
@@ -507,11 +505,6 @@ namespace AGXUnity.Sensor
 #endif
     }
 
-    private void OnValidate()
-    {
-      m_configurationDirty = true;
-    }
-
     public override void EditorUpdate()
     {
       Lens.Bind( this );
@@ -539,8 +532,6 @@ namespace AGXUnity.Sensor
     {
       if ( SynchronizeUnityChanges )
         SynchronizeCameraFromUnity();
-      if ( m_configurationDirty )
-        SynchronizeNative();
     }
 
     private void PostStep()
@@ -567,7 +558,6 @@ namespace AGXUnity.Sensor
       CameraBackend.Instance.MapCamera( Native, this );
       SensorEnvironment.Instance.GetInitialized<SensorEnvironment>().Native.add( Native );
 
-      m_configurationDirty = true;
       SynchronizeNative();
 
       Simulation.Instance.StepCallbacks.PreStepForward += PreStep;

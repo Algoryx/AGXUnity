@@ -79,5 +79,37 @@ namespace AGXUnityTesting.Runtime
       Assert.That( sensor.Native.getOutputHandler().getNumChildren(), Is.EqualTo( 1 ) );
       Assert.That( sensor.Native.getModel().getIlluminators().Count, Is.EqualTo( 1 ) );
     }
+
+#if UNITY_EDITOR
+    [Test]
+    public void SerializedChangesReachNativeBeforePreStepCallbacks()
+    {
+      var sensor = CreateCameraSensor();
+      sensor.GetInitialized<CameraSensor>();
+
+      var serialized = new UnityEditor.SerializedObject( sensor );
+      serialized.FindProperty( "m_lens.m_focalLength" ).floatValue = 0.08f;
+      serialized.FindProperty( "m_photoDetector.m_iso" ).intValue = 400;
+      serialized.ApplyModifiedPropertiesWithoutUndo();
+
+      bool callbackInvoked = false;
+      AGXUnity.StepCallbackFunctions.StepCallbackDef callback = () => {
+        callbackInvoked = true;
+        Assert.That( ( sensor.NativeLens as agxSensor.CameraLensSingleElement ).getFocalLength(),
+                     Is.EqualTo( 0.08 ).Within( 1.0e-6 ) );
+        Assert.That( ( sensor.NativePhotodetector as agxSensor.CameraCMOSSensor ).getISO(), Is.EqualTo( 400 ) );
+        Assert.That( sensor.CameraComponent.focalLength, Is.EqualTo( 80.0f ).Within( 1.0e-4f ) );
+      };
+
+      AGXUnity.Simulation.Instance.StepCallbacks.PreStepForward += callback;
+      try {
+        AGXUnity.Simulation.Instance.DoStep();
+        Assert.That( callbackInvoked, Is.True );
+      }
+      finally {
+        AGXUnity.Simulation.Instance.StepCallbacks.PreStepForward -= callback;
+      }
+    }
+#endif
   }
 }
