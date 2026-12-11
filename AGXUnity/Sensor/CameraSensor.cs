@@ -271,9 +271,6 @@ namespace AGXUnity.Sensor
     [Tooltip( "Pull physical camera changes made on Unity's Camera component into this sensor." )]
     public bool SynchronizeUnityChanges = true;
 
-    [SerializeField]
-    public bool Preview = false;
-
     [NonSerialized]
     private bool m_isSynchronizingConfiguration = false;
 
@@ -629,11 +626,5 @@ namespace AGXUnity.Sensor
     }
 
     private int LastRenderedFrame { get; set; } = -1;
-
-    private void OnGUI()
-    {
-      if ( Preview && Output != null )
-        GUILayout.Box( new GUIContent( Output ) );
-    }
   }
 }
