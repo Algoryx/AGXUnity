@@ -60,21 +60,23 @@ namespace AGXUnity.Util
     [field: NonSerialized]
     public T Native { get; private set; }
 
-    internal bool Initialize( ParentT parent )
+    /// <summary>
+    /// Bind to the parent, create missing native state, and apply the current
+    /// configuration. Repeated calls reuse and synchronize the native instance.
+    /// </summary>
+    /// <returns>False if binding or native initialization fails.</returns>
+    internal bool InitializeOrSynchronize( ParentT parent )
     {
       if ( !Bind( parent ) )
         return false;
 
-      if ( Native != null ) {
-        Debug.LogWarning( "Reinitializing subcomponents is not allowed" );
-        return false;
-      }
-
-      Native = InitializeNative();
-
       if ( Native == null ) {
-        Debug.LogError( "Failed to initialize subcomponent" );
-        return false;
+        Native = InitializeNative();
+
+        if ( Native == null ) {
+          Debug.LogError( "Failed to initialize subcomponent" );
+          return false;
+        }
       }
 
       NativeSync();

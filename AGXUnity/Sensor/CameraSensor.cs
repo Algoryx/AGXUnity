@@ -145,7 +145,8 @@ namespace AGXUnity.Sensor
       }
 
       if ( LensDistortion is LensDistortionBrownConrady brownConrady ) {
-        brownConrady.Initialize( this );
+        if ( !brownConrady.InitializeOrSynchronize( this ) )
+          return;
         lens.setLensDistortion( brownConrady.Native );
       }
       else
@@ -372,7 +373,7 @@ namespace AGXUnity.Sensor
 
       if ( Native != null ) {
         foreach ( var illuminator in current ) {
-          if ( !illuminator.Initialize( this ) )
+          if ( !illuminator.InitializeOrSynchronize( this ) )
             continue;
           nativeIlluminators.Add( new agxSensor.ICameraActiveIlluminationRef( illuminator.Native ) );
         }
@@ -406,12 +407,8 @@ namespace AGXUnity.Sensor
         }
 
         foreach ( var output in current ) {
-          if ( output.Native == null ) {
-            if ( !output.Initialize( this ) )
-              continue;
-          }
-          else
-            output.SynchronizeConfiguration();
+          if ( !output.InitializeOrSynchronize( this ) )
+            continue;
 
           if ( rebuildHandlerOrder )
             Native.getOutputHandler().add( output.Native );
@@ -553,8 +550,8 @@ namespace AGXUnity.Sensor
       if ( AGXUnity.Utils.RenderingUtils.DetectPipeline() != Utils.RenderingUtils.PipelineType.Universal )
         Debug.LogWarning( "Camera sensors are designed to work with URP, which is not currently selected. Sensor might not work as intended" );
 
-      Lens.Initialize( this );
-      Photodetector.Initialize( this );
+      Lens.InitializeOrSynchronize( this );
+      Photodetector.InitializeOrSynchronize( this );
 
       var model = new agxSensor.CameraModel( NativeLens,
                                              NativePhotodetector,

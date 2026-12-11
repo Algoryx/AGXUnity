@@ -44,6 +44,35 @@ namespace AGXUnityTesting.Runtime
     }
 
     [Test]
+    public void RepeatedSynchronizationReusesNativeSubcomponents()
+    {
+      var sensor = CreateCameraSensor();
+      var spotlight = new Illuminator();
+      var pointLight = new Illuminator { IlluminatorType = Illuminator.Type.Point };
+      var distortion = new LensDistortionBrownConrady();
+      sensor.Illuminators.Add( spotlight );
+      sensor.Illuminators.Add( pointLight );
+      sensor.Lens.LensDistortion = distortion;
+      sensor.GetInitialized<CameraSensor>();
+
+      var nativeSpotlight = spotlight.Native;
+      var nativePointLight = pointLight.Native;
+      var nativeDistortion = distortion.Native;
+
+      spotlight.Intensity = 25.0f;
+      sensor.Lens.FStop = 4.0f;
+      sensor.SynchronizeNative();
+      sensor.SynchronizeNative();
+
+      Assert.That( spotlight.Native, Is.SameAs( nativeSpotlight ) );
+      Assert.That( pointLight.Native, Is.SameAs( nativePointLight ) );
+      Assert.That( distortion.Native, Is.SameAs( nativeDistortion ) );
+      Assert.That( sensor.Native.getModel().getIlluminators().Count, Is.EqualTo( 2 ) );
+      Assert.That( ( spotlight.Native as agxSensor.CameraSpotlight ).getIntensity(), Is.EqualTo( 25.0 ) );
+      Assert.That( ( sensor.NativeLens as agxSensor.CameraLensSingleElement ).getFStop(), Is.EqualTo( 4.0 ) );
+    }
+
+    [Test]
     public void CollectionsHotSynchronizeAfterInitialization()
     {
       var sensor = CreateCameraSensor();
@@ -85,11 +114,18 @@ namespace AGXUnityTesting.Runtime
     public void SerializedChangesReachNativeBeforePreStepCallbacks()
     {
       var sensor = CreateCameraSensor();
+      var illuminator = new Illuminator();
+      var distortion = new LensDistortionBrownConrady();
+      sensor.Illuminators.Add( illuminator );
+      sensor.Lens.LensDistortion = distortion;
       sensor.GetInitialized<CameraSensor>();
+      var nativeIlluminator = illuminator.Native;
+      var nativeDistortion = distortion.Native;
 
       var serialized = new UnityEditor.SerializedObject( sensor );
       serialized.FindProperty( "m_lens.m_focalLength" ).floatValue = 0.08f;
       serialized.FindProperty( "m_photoDetector.m_iso" ).intValue = 400;
+      serialized.FindProperty( "m_illuminators.m_backing.Array.data[0].m_intensity" ).floatValue = 35.0f;
       serialized.ApplyModifiedPropertiesWithoutUndo();
 
       bool callbackInvoked = false;
@@ -99,6 +135,10 @@ namespace AGXUnityTesting.Runtime
                      Is.EqualTo( 0.08 ).Within( 1.0e-6 ) );
         Assert.That( ( sensor.NativePhotodetector as agxSensor.CameraCMOSSensor ).getISO(), Is.EqualTo( 400 ) );
         Assert.That( sensor.CameraComponent.focalLength, Is.EqualTo( 80.0f ).Within( 1.0e-4f ) );
+        Assert.That( illuminator.Native, Is.SameAs( nativeIlluminator ) );
+        Assert.That( distortion.Native, Is.SameAs( nativeDistortion ) );
+        Assert.That( sensor.Native.getModel().getIlluminators().Count, Is.EqualTo( 1 ) );
+        Assert.That( ( illuminator.Native as agxSensor.CameraSpotlight ).getIntensity(), Is.EqualTo( 35.0 ) );
       };
 
       AGXUnity.Simulation.Instance.StepCallbacks.PreStepForward += callback;
