@@ -4,6 +4,11 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
+#if HAS_URP
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+#endif
+
 namespace AGXUnityTesting.Editor
 {
   public class CameraSensorEditorTests
@@ -63,6 +68,49 @@ namespace AGXUnityTesting.Editor
       Assert.That( m_sensor.Output.width, Is.EqualTo( 320 ) );
       Assert.That( m_sensor.Output.height, Is.EqualTo( 200 ) );
     }
+
+#if HAS_URP
+    [TestCase( 1, 1, 1.0f, false )]
+    [TestCase( 1, 128, 1.0f, false )]
+    [TestCase( 128, 1, 1.0f, false )]
+    [TestCase( 2, 128, 0.5f, false )]
+    [TestCase( 128, 128, 1.0f, true )]
+    public void DepthOfFieldHandlesSmallRenderDimensions( int width, int height, float renderScale, bool supportsBokeh )
+    {
+      var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+      if ( pipeline == null )
+        Assert.Ignore( "This test requires the Universal Render Pipeline." );
+
+      float originalRenderScale = pipeline.renderScale;
+      var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+      var volume = m_sensor.GetComponent<Volume>();
+      volume.sharedProfile = profile;
+      volume.isGlobal = true;
+      m_sensor.CameraComponent.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+      try {
+        pipeline.renderScale = renderScale;
+        var resolution = new Vector2Int( width, height );
+        m_sensor.Photodetector.Resolution = resolution;
+        m_sensor.SynchronizeNative();
+
+        Assert.That( m_sensor.Photodetector.Resolution, Is.EqualTo( resolution ) );
+        Assert.That( profile.TryGet( out DepthOfField depthOfField ), Is.True );
+        Assert.That( depthOfField.mode.value,
+                     Is.EqualTo( supportsBokeh ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Off ) );
+        Assert.DoesNotThrow( m_sensor.CameraComponent.Render );
+
+        m_sensor.Photodetector.Resolution = new Vector2Int( 128, 128 );
+        m_sensor.SynchronizeNative();
+        Assert.That( depthOfField.mode.value, Is.EqualTo( DepthOfFieldMode.Bokeh ) );
+        Assert.DoesNotThrow( m_sensor.CameraComponent.Render );
+      }
+      finally {
+        pipeline.renderScale = originalRenderScale;
+        volume.sharedProfile = null;
+        Object.DestroyImmediate( profile );
+      }
+    }
+#endif
 
     [Test]
     public void CollectionApiRejectsDuplicateAndSharedEntries()

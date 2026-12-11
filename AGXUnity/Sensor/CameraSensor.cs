@@ -484,8 +484,16 @@ namespace AGXUnity.Sensor
 #if HAS_URP
       if ( !profile.TryGet( out DepthOfField depthOfField ) )
         depthOfField = profile.Add<DepthOfField>();
+
+      var camera = CameraComponent;
+      var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+      float renderScale = pipeline != null ? pipeline.renderScale : 1.0f;
+      // URP's Bokeh pass halves both dimensions without clamping them. A one-pixel
+      // render dimension would create a zero-sized intermediate texture.
+      bool supportsDepthOfField = camera.pixelWidth * renderScale >= 2.0f &&
+                                  camera.pixelHeight * renderScale >= 2.0f;
       depthOfField.active = true;
-      depthOfField.mode.Override( DepthOfFieldMode.Bokeh );
+      depthOfField.mode.Override( supportsDepthOfField ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Off );
       depthOfField.focusDistance.Override( Lens.FocusDistance );
       depthOfField.focalLength.Override( Lens.FocalLength * 1000.0f );
       depthOfField.aperture.Override( Lens.FStop );
