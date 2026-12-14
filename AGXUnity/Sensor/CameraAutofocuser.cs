@@ -62,9 +62,6 @@ namespace AGXUnity.Sensor
         DepthSampler ??= Resources.Load<ComputeShader>( "Shaders/Compute/CameraAutofocusDistance" );
         DepthSamplerKernel = DepthSampler.FindKernel( "SampleDepth" );
         DepthSamplerBuffer ??= new ComputeBuffer( 1, sizeof( float ) );
-
-        DepthSampler.SetBuffer( DepthSamplerKernel, "Result", DepthSamplerBuffer );
-        DepthSampler.SetTexture( DepthSamplerKernel, "DepthTexture", Depth, 0, RenderTextureSubElement.Depth );
       }
 
       m_disposed = false;
@@ -135,6 +132,8 @@ namespace AGXUnity.Sensor
           zBufferParams = new Vector4( x, y, x / f, y / f );
         }
 
+        DepthSampler.SetBuffer( DepthSamplerKernel, "Result", DepthSamplerBuffer );
+        DepthSampler.SetTexture( DepthSamplerKernel, "DepthTexture", Depth, 0, RenderTextureSubElement.Depth );
         DepthSampler.SetVector( "ZBufferParams", zBufferParams );
         DepthSampler.Dispatch( DepthSamplerKernel, 1, 1, 1 );
 
