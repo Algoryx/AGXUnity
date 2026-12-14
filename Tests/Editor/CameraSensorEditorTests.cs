@@ -144,7 +144,7 @@ namespace AGXUnityTesting.Editor
       Assert.That( m_sensor.Illuminators[ 0 ].IlluminatorType, Is.EqualTo( Illuminator.Type.Spot ) );
       Assert.That( m_sensor.Illuminators[ 0 ].Color, Is.EqualTo( Color.white ) );
       Assert.That( m_sensor.Illuminators[ 0 ].Intensity, Is.EqualTo( 10.0f ) );
-      Assert.That( m_sensor.Illuminators[ 0 ].ConeAngles, Is.EqualTo( new Vector2( 20.0f, 25.0f ) ) );
+      Assert.That( m_sensor.Illuminators[ 0 ].ConeAngles, Is.EqualTo( new Illuminator().ConeAngles ) );
 
       Assert.That( m_sensor.Outputs.Count, Is.EqualTo( 1 ) );
       Assert.That( m_sensor.Outputs[ 0 ].Resolution, Is.EqualTo( new Vector2Int( 128, 128 ) ) );

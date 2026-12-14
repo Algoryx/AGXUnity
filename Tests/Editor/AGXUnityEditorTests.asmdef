@@ -18,6 +18,7 @@
     "overrideReferences": true,
     "precompiledReferences": [
         "nunit.framework.dll",
+        "agxDotNet.dll",
         "agxMathDotNet.dll"
     ],
     "autoReferenced": false,

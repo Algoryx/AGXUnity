@@ -1,4 +1,5 @@
 using AGXUnity.Util;
+using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,6 +8,32 @@ namespace AGXUnity.Sensor
   [System.Serializable]
   public class ColorOutput : Subcomponent<CameraSensor, agxSensor.CameraColorOutput>
   {
+    /// <summary>
+    /// Read-only view of a completed capture. Data may be overwritten by the next
+    /// capture. Reading this view does not mark the output's data as read.
+    /// </summary>
+    public readonly struct CapturedFrame
+    {
+      public ReadOnlyMemory<uint> Data { get; }
+      public Vector2Int Resolution { get; }
+      public uint ChannelCount { get; }
+      public agxSensor.CameraColorOutput.ChannelType ChannelType { get; }
+      public double TimeStamp { get; }
+      public bool IsValid => !Data.IsEmpty;
+
+      public CapturedFrame( ReadOnlyMemory<uint> data, Vector2Int resolution, uint channelCount,
+                            agxSensor.CameraColorOutput.ChannelType channelType, double timeStamp )
+      {
+        Data = data;
+        Resolution = resolution;
+        ChannelCount = channelCount;
+        ChannelType = channelType;
+        TimeStamp = timeStamp;
+      }
+    }
+
+    public CapturedFrame LatestFrame { get; private set; }
+
     private ComputeBuffer OutputBuffer;
 
     private uint[] m_stagingBuffer;
@@ -42,17 +69,27 @@ namespace AGXUnity.Sensor
     private double m_accumulatedCaptureTime = 0.0f;
     private bool m_disposed = false;
     private uint m_allocatedOutputSize32 = 0;
+    private int m_captureGeneration = 0;
+    private Vector2Int m_captureResolution;
+    private uint m_captureChannelCount;
+    private agxSensor.CameraColorOutput.ChannelType m_captureChannelType;
+    private long m_nativePixelCount;
+    private uint m_nativeElementSize;
+
+    // Native CameraColorOutput retains its allocation and pixel stride when only
+    // the channel layout changes. Recreate it when the storage layout differs.
+    internal bool NativeMatchesConfiguration => Native == null ||
+      m_nativePixelCount == (long)Mathf.Max( 1, Resolution.x ) * Mathf.Max( 1, Resolution.y ) &&
+      m_nativeElementSize == System.Math.Clamp( ChannelCount, 1u, 4u ) * ChannelTypeSize;
+
+    private bool CaptureLayoutMatchesConfiguration =>
+      m_captureResolution == Resolution && m_captureChannelCount == ChannelCount && m_captureChannelType == ChannelType;
 
     private agxSensor.ByteSpan m_nativeOutputSpan;
     internal agxSensor.ByteSpan NativeOutputSpan
     {
       get => m_nativeOutputSpan;
-      set
-      {
-        m_nativeOutputSpan = value;
-        if ( m_stagingBuffer == null || (ulong)m_stagingBuffer.Length != NumBytesToNumUints( (uint)m_nativeOutputSpan.getCount() ) )
-          m_stagingBuffer = new uint[ OutputSize32 ];
-      }
+      set => m_nativeOutputSpan = value;
     }
 
     [SerializeField]
@@ -138,6 +175,9 @@ namespace AGXUnity.Sensor
 
     private void RecreateBuffer()
     {
+      ++m_captureGeneration;
+      LatestFrame = default;
+      m_stagingBufferDirty = false;
       OutputBuffer?.Release();
       OutputBuffer = new ComputeBuffer( (int)OutputSize32, sizeof( uint ) );
       m_allocatedOutputSize32 = OutputSize32;
@@ -145,9 +185,17 @@ namespace AGXUnity.Sensor
 
     protected override agxSensor.CameraColorOutput InitializeNative()
     {
+      // Reconnecting to an existing parent can bypass Bind's first synchronization.
+      SynchronizeConfiguration();
       var native = new agxSensor.CameraColorOutput();
+      m_nativePixelCount = (long)Resolution.x * Resolution.y;
+      m_nativeElementSize = ChannelCount * ChannelTypeSize;
       RecreateBuffer();
       m_disposed = false;
+      m_hasUnreadData = false;
+      m_currentDataStamp = -1.0;
+      m_lastCapture = -1.0;
+      m_accumulatedCaptureTime = 0.0;
       CameraBackend.Instance.MapColorOutput( native, this );
       return native;
     }
@@ -160,6 +208,21 @@ namespace AGXUnity.Sensor
       m_framerate = Mathf.Max( 0.0f, m_framerate );
       if ( m_framerate == 0.0f )
         m_constantCapture = false;
+
+      if ( !NativeMatchesConfiguration ) {
+        Parent?.SynchronizeNative();
+        return;
+      }
+
+      if ( !CaptureLayoutMatchesConfiguration ) {
+        ++m_captureGeneration;
+        LatestFrame = default;
+        m_stagingBufferDirty = false;
+        m_hasUnreadData = false;
+        m_captureResolution = Resolution;
+        m_captureChannelCount = ChannelCount;
+        m_captureChannelType = ChannelType;
+      }
 
       if ( Native != null ) {
         Native.setResolution( new agx.Vec2i( Resolution.x, Resolution.y ) );
@@ -182,6 +245,12 @@ namespace AGXUnity.Sensor
     protected override void DisposeNative()
     {
       m_disposed = true;
+      ++m_captureGeneration;
+      LatestFrame = default;
+      m_nativeOutputSpan = null;
+      m_stagingBuffer = null;
+      m_stagingBufferDirty = false;
+      m_hasUnreadData = false;
       HasQueuedCapture = false;
       OutputBuffer?.Release();
       OutputBuffer = null;
@@ -211,6 +280,9 @@ namespace AGXUnity.Sensor
         return;
       }
 
+      if ( !CaptureLayoutMatchesConfiguration )
+        SynchronizeConfiguration();
+
       Parent.EnsureHasOutput();
       HasQueuedCapture = false;
 
@@ -220,6 +292,10 @@ namespace AGXUnity.Sensor
         return; // TODO: Notify listeners
 
       m_lastCapture = requestTime;
+      int generation = m_captureGeneration;
+      var frameResolution = Resolution;
+      uint frameChannelCount = ChannelCount;
+      var frameChannelType = ChannelType;
 
       if ( s_conversionCompute == null ) {
         s_conversionCompute = Resources.Load<ComputeShader>( "Shaders/Compute/CameraColorOutputPass" );
@@ -246,16 +322,28 @@ namespace AGXUnity.Sensor
       1 );
 
       AsyncGPUReadback.Request( OutputBuffer, req => {
-        if ( requestTime <= m_currentDataStamp || req.hasError || m_disposed )
-          return;
-
-        m_currentDataStamp = requestTime;
-        if ( m_stagingBuffer != null && req.layerDataSize == m_stagingBuffer.Length * sizeof( uint ) ) {
-          var native = req.GetData<uint>();
-          native.CopyTo( m_stagingBuffer );
-          m_stagingBufferDirty = true;
-        }
+        if ( !req.hasError )
+          StoreCapturedFrame( req.GetData<uint>().AsReadOnlySpan(), generation,
+                              frameResolution, frameChannelCount, frameChannelType, requestTime );
       } );
+    }
+
+    private bool StoreCapturedFrame( ReadOnlySpan<uint> data, int generation, Vector2Int resolution,
+                                     uint channelCount, agxSensor.CameraColorOutput.ChannelType channelType,
+                                     double timeStamp )
+    {
+      if ( m_disposed || generation != m_captureGeneration || timeStamp <= m_currentDataStamp || data.Length != OutputSize32 )
+        return false;
+
+      // The completed GPU readback owns the staging size. Native output addresses
+      // can arrive before format changes have finished or after the first capture.
+      if ( m_stagingBuffer == null || m_stagingBuffer.Length != data.Length )
+        m_stagingBuffer = new uint[ data.Length ];
+      data.CopyTo( m_stagingBuffer );
+      m_currentDataStamp = timeStamp;
+      LatestFrame = new CapturedFrame( m_stagingBuffer, resolution, channelCount, channelType, timeStamp );
+      m_stagingBufferDirty = true;
+      return true;
     }
 
     public bool HasUnreadData( bool markAsRead = false )
@@ -279,10 +367,11 @@ namespace AGXUnity.Sensor
         }
       }
 
-      if ( m_stagingBufferDirty ) {
+      if ( m_stagingBufferDirty && m_nativeOutputSpan != null ) {
         m_stagingBufferDirty = false;
-        m_hasUnreadData = true;
-        if ( !m_nativeOutputSpan.write( m_stagingBuffer, (uint)m_stagingBuffer.Length ) )
+        if ( m_nativeOutputSpan.write( m_stagingBuffer, (uint)m_stagingBuffer.Length ) )
+          m_hasUnreadData = true;
+        else
           Debug.LogWarning( "Failed to write camera output data to native buffer" );
       }
     }

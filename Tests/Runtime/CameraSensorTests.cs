@@ -109,6 +109,80 @@ namespace AGXUnityTesting.Runtime
       Assert.That( sensor.Native.getModel().getIlluminators().Count, Is.EqualTo( 1 ) );
     }
 
+    private struct Rgb8 { public byte R, G, B; }
+    private struct Rgb16 { public ushort R, G, B; }
+    private struct Rgb32 { public uint R, G, B; }
+    private struct Rgb64 { public ulong R, G, B; }
+
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.U16 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.I16 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.U32 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.I32 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.F32 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.U64 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.I64 )]
+    [TestCase( agxSensor.CameraColorOutput.ChannelType.F64 )]
+    public void OutputStorageIsRecreatedWhenChannelSizeChanges( agxSensor.CameraColorOutput.ChannelType type )
+    {
+      var sensor = CreateCameraSensor();
+      var output = new ColorOutput { Resolution = new Vector2Int( 3, 1 ), ChannelCount = 3 };
+      var otherOutput = new ColorOutput();
+      sensor.Outputs.Add( output );
+      sensor.Outputs.Add( otherOutput );
+      sensor.GetInitialized<CameraSensor>();
+
+      output.Native.View<Rgb8>( out uint count );
+      Assert.That( count, Is.EqualTo( 3 ) );
+      var initialNative = output.Native;
+      var otherNative = otherOutput.Native;
+      output.Gamma = 2.2f;
+      Assert.That( output.Native, Is.SameAs( initialNative ) );
+
+      output.ChannelType = type;
+      Assert.That( output.Native, Is.Not.SameAs( initialNative ) );
+      Assert.That( otherOutput.Native, Is.SameAs( otherNative ) );
+      Assert.That( sensor.Native.getOutputHandler().getNumChildren(), Is.EqualTo( 2 ) );
+      Assert.That( output.Native.getChannelType(), Is.EqualTo( type ) );
+      if ( type == agxSensor.CameraColorOutput.ChannelType.U16 || type == agxSensor.CameraColorOutput.ChannelType.I16 )
+        output.Native.View<Rgb16>( out count );
+      else if ( type == agxSensor.CameraColorOutput.ChannelType.U64 || type == agxSensor.CameraColorOutput.ChannelType.I64 ||
+                type == agxSensor.CameraColorOutput.ChannelType.F64 )
+        output.Native.View<Rgb64>( out count );
+      else
+        output.Native.View<Rgb32>( out count );
+      Assert.That( count, Is.EqualTo( 3 ) );
+
+      var wideNative = output.Native;
+      output.ChannelType = agxSensor.CameraColorOutput.ChannelType.U8;
+      Assert.That( output.Native, Is.Not.SameAs( wideNative ) );
+      output.Native.View<Rgb8>( out count );
+      Assert.That( count, Is.EqualTo( 3 ) );
+      Assert.That( sensor.Native.getOutputHandler().getNumChildren(), Is.EqualTo( 2 ) );
+    }
+
+    [Test]
+    public void OutputStorageHandlesShrinkingAndChannelCountChanges()
+    {
+      var sensor = CreateCameraSensor();
+      var output = new ColorOutput { Resolution = new Vector2Int( 3, 1 ), ChannelCount = 3 };
+      sensor.Outputs.Add( output );
+      sensor.GetInitialized<CameraSensor>();
+      output.Native.View<Rgb8>( out _ );
+      var native = output.Native;
+
+      output.Resolution = Vector2Int.one;
+      Assert.That( output.Native, Is.Not.SameAs( native ) );
+      output.Native.View<Rgb8>( out uint count );
+      Assert.That( count, Is.EqualTo( 1 ) );
+      native = output.Native;
+
+      output.ChannelCount = 4;
+      Assert.That( output.Native, Is.Not.SameAs( native ) );
+      output.Native.View<Color32>( out count );
+      Assert.That( count, Is.EqualTo( 1 ) );
+      Assert.That( sensor.Native.getOutputHandler().getNumChildren(), Is.EqualTo( 1 ) );
+    }
+
 #if UNITY_EDITOR
     [Test]
     public void SerializedChangesReachNativeBeforePreStepCallbacks()
