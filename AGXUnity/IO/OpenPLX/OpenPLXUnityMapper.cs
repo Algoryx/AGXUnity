@@ -725,6 +725,10 @@ namespace AGXUnity.IO.OpenPLX
       foreach ( var lidar in system.getNonReferenceValues<openplx.Sensors.LidarLogic>() )
         Utils.AddChild( s, SensorMapper.MapLidar( lidar ), Data.ErrorReporter, lidar );
 
+      // Cameras are parented to their mate connector so they follow the attachment body.
+      foreach ( var camera in system.getNonReferenceValues<openplx.Sensors.CameraLogic>() )
+        SensorMapper.MapCamera( camera );
+
       foreach ( var kinematicLock in system.getNonReferenceValues<openplx.Physics.KinematicLock>() )
         Utils.AddChild( s, MapKinematicLock( kinematicLock ), Data.ErrorReporter, kinematicLock );
 
@@ -759,6 +763,10 @@ namespace AGXUnity.IO.OpenPLX
         MapSystemPass5( subSystem );
 
       VehicleMapper.MapSystemPass5( system );
+
+      // All cameras must exist before mapping lights, which may reference a camera in another system.
+      foreach ( var illumination in system.getNonReferenceValues<openplx.Sensors.CameraActiveIllumination>() )
+        SensorMapper.MapCameraActiveIllumination( illumination );
     }
   }
 }

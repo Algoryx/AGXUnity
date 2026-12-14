@@ -1,0 +1,126 @@
+CameraBase is Physics3D.System:
+    body is Physics3D.Bodies.RigidBody:
+        is_dynamic: false
+        inertia:
+            mass: 1.0
+            tensor: Physics3D.Bodies.Inertia.symmetric_tensor(Math.Vec3.from_xyz(1.0, 1.0, 1.0), 0.0, 0.0, 0.0)
+
+    connector is Physics3D.Interactions.MateConnector with Physics3D.Interactions.ConnectorProperties.Redirected:
+        redirected_parent: body
+        position: Math.Vec3.from_xyz(0.1, 0.2, 0.3)
+        main_axis: Math.Vec3.Y_AXIS()
+        normal: Math.Vec3.X_AXIS()
+
+    logic is Sensors.CameraLogic:
+        mate_connector_attachment: connector
+        lens becomes Sensors.Optics.Lenses.CameraLens:
+            focal_length: 0.04
+            f_stop: 2.8
+        sensor becomes Sensors.Optics.CameraCMOSSensor:
+            width: 0.032
+            height: 0.024
+            horizontal_resolution: 40
+            vertical_resolution: 24
+            ISO: 320
+
+    light_connector is Physics3D.Interactions.MateConnector with Physics3D.Interactions.ConnectorProperties.Redirected:
+        redirected_parent: body
+        position: Math.Vec3.from_xyz(0.3, 0.4, 0.5)
+
+    lamp is Sensors.CameraActiveIllumination:
+        camera: logic
+        mate_connector_attachment: light_connector
+        light becomes Sensors.Optics.Lights.PointLight:
+            intensity: 30.0
+
+    flash is Sensors.CameraActiveIllumination:
+        camera: logic
+        mate_connector_attachment: light_connector
+        flash_duration: 0.015
+        light becomes Sensors.Optics.Lights.Spotlight:
+            intensity: 60.0
+            inner_angle: Math.Functions.deg_to_rad(15.0)
+            outer_angle: Math.Functions.deg_to_rad(25.0)
+            color: Visuals.Properties.Color.from_rgba(0.2, 0.4, 0.6, 1.0)
+
+CameraRig is CameraBase:
+    logic.lens becomes Sensors.Optics.Lenses.CameraLens with Sensors.Optics.Lenses.Traits.ManualFocus, Sensors.Optics.Lenses.Traits.LensDistortion:
+        focus_distance: 6.0
+        distortion becomes Sensors.Optics.Lenses.BrownConradyLensDistortion:
+            k1: 0.1
+            k2: 0.02
+            k3: 0.003
+            p1: 0.004
+            p2: 0.005
+    logic.sensor becomes Sensors.Optics.CameraCMOSSensor with Sensors.Optics.Traits.GlobalElectronicShutter, Sensors.Optics.Traits.ManualExposure:
+        shutter_speed: 0.012
+        exposure_compensation: 1.5
+
+AutomaticCamera is CameraBase:
+    logic.lens becomes Sensors.Optics.Lenses.CameraLens with Sensors.Optics.Lenses.Traits.Autofocus:
+        focal_length: 0.02
+        f_stop: 4.0
+        minimum_focus_distance: 0.3
+    logic.sensor becomes Sensors.Optics.CameraCMOSSensor with Sensors.Optics.Traits.GlobalElectronicShutter, Sensors.Optics.Traits.AutoExposure:
+        width: 0.016
+        height: 0.012
+        horizontal_resolution: 32
+        vertical_resolution: 16
+        ISO: 100
+        shutter_speed: 0.01
+        dynamic_range: 8.0
+
+DefaultCamera is CameraBase:
+    logic.lens becomes Sensors.Optics.Lenses.CameraLens:
+        focal_length: 0.02
+        f_stop: 4.0
+    logic.sensor becomes Sensors.Optics.CameraCMOSSensor:
+        width: 0.016
+        height: 0.012
+        horizontal_resolution: 32
+        vertical_resolution: 16
+        ISO: 100
+
+UnsupportedDetectorCamera is Physics3D.System:
+    connector is Physics3D.Interactions.MateConnector
+    logic is Sensors.CameraLogic:
+        mate_connector_attachment: connector
+        lens becomes Sensors.Optics.Lenses.CameraLens:
+            focal_length: 0.02
+            f_stop: 4.0
+        sensor becomes Sensors.Optics.RectangularPhotodetector:
+            width: 0.016
+            height: 0.012
+
+NoisyCamera is CameraRig:
+    logic.sensor becomes Sensors.Optics.CameraCMOSSensor with Sensors.Optics.Traits.GlobalElectronicShutter, Sensors.Optics.Traits.ManualExposure, Sensors.Optics.Traits.PoissonianGaussianNoise:
+        width: 0.032
+        height: 0.024
+        horizontal_resolution: 40
+        vertical_resolution: 24
+        ISO: 320
+        shutter_speed: 0.012
+        exposure_compensation: 1.5
+
+KannalaBrandtCamera is CameraBase:
+    logic.lens becomes Sensors.Optics.Lenses.CameraLens with Sensors.Optics.Lenses.Traits.ManualFocus, Sensors.Optics.Lenses.Traits.LensDistortion:
+        focal_length: 0.04
+        f_stop: 2.8
+        focus_distance: 6.0
+        distortion becomes Sensors.Optics.Lenses.KannalaBrandtLensDistortion:
+            k1: 0.1
+            k2: 0.02
+            k3: 0.003
+            k4: 0.0004
+
+UsenkoDemmelCamera is CameraBase:
+    logic.lens becomes Sensors.Optics.Lenses.CameraLens with Sensors.Optics.Lenses.Traits.ManualFocus, Sensors.Optics.Lenses.Traits.LensDistortion:
+        focal_length: 0.04
+        f_stop: 2.8
+        focus_distance: 6.0
+        distortion becomes Sensors.Optics.Lenses.UsenkoDemmelLensDistortion:
+            xi: 0.4
+            alpha: 0.6
+
+CameraScene is Physics3D.System:
+    camera is CameraRig

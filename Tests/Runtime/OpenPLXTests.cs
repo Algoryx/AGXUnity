@@ -674,6 +674,122 @@ namespace AGXUnityTesting.Runtime
     }
 
     [Test]
+    public void TestCameraManualOpticsAndAttachment()
+    {
+      var root = LoadOpenPLX( "camera_sensor.openplx", "CameraRig" );
+      var sensor = root.FindMappedObject( "logic" ).GetComponent<CameraSensor>();
+      var attachment = root.FindMappedObject( "connector" ).GetComponent<ObserverFrame>();
+      Assert.That( sensor, Is.Not.Null );
+      Assert.That( sensor.transform.parent, Is.EqualTo( attachment.transform ) );
+      Assert.That( sensor.transform.localPosition, Is.EqualTo( Vector3.zero ) );
+      Assert.That( Vector3.Angle( sensor.transform.forward, -attachment.transform.right ), Is.LessThan( 0.01f ) );
+      Assert.That( Vector3.Angle( sensor.transform.up, attachment.transform.forward ), Is.LessThan( 0.01f ) );
+      Assert.That( sensor.Native.getFrame().getParent(), Is.EqualTo( attachment.Native.getFrame() ) );
+
+      var lens = sensor.NativeLens as agxSensor.CameraLensSingleElement;
+      var detector = sensor.NativePhotodetector as agxSensor.CameraCMOSSensor;
+      Assert.That( lens.getFocalLength(), Is.EqualTo( 0.04 ).Within( 1e-6 ) );
+      Assert.That( lens.getFStop(), Is.EqualTo( 2.8 ).Within( 1e-6 ) );
+      Assert.That( lens.getFocusDistance(), Is.EqualTo( 6.0 ).Within( 1e-6 ) );
+      Assert.That( lens.isAutofocusEnabled(), Is.False );
+      Assert.That( detector.getSize().x, Is.EqualTo( 0.032 ).Within( 1e-6 ) );
+      Assert.That( detector.getSize().y, Is.EqualTo( 0.024 ).Within( 1e-6 ) );
+      Assert.That( detector.getResolution().x, Is.EqualTo( 40 ) );
+      Assert.That( detector.getResolution().y, Is.EqualTo( 24 ) );
+      Assert.That( detector.getISO(), Is.EqualTo( 320 ) );
+      Assert.That( detector.getShutterSpeed(), Is.EqualTo( 0.012 ).Within( 1e-6 ) );
+      Assert.That( detector.getExposureCompensationReplacement(), Is.EqualTo( 1.5 ).Within( 1e-6 ) );
+      var distortion = sensor.Lens.LensDistortion as LensDistortionBrownConrady;
+      Assert.That( distortion, Is.Not.Null );
+      Assert.That( distortion.Native.getK1(), Is.EqualTo( 0.1 ).Within( 1e-6 ) );
+      Assert.That( distortion.RadialCoefficients, Is.EqualTo( new Vector3( 0.1f, 0.02f, 0.003f ) ) );
+      Assert.That( distortion.TangentialCoefficients, Is.EqualTo( new Vector2( 0.004f, 0.005f ) ) );
+      Assert.That( sensor.CameraComponent.usePhysicalProperties, Is.True );
+      Assert.That( sensor.Outputs.Count, Is.Zero );
+      Assert.That( sensor.DepthOutputs.Count, Is.Zero );
+    }
+
+    [TestCase( "AutomaticCamera", 0.3f, 8.0f )]
+    [TestCase( "DefaultCamera", 0.0f, float.PositiveInfinity )]
+    public void TestCameraAutomaticAndDefaultOptics( string model, float minimumFocus, float dynamicRange )
+    {
+      var root = LoadOpenPLX( "camera_sensor.openplx", model );
+      var sensor = root.FindMappedObject( "logic" ).GetComponent<CameraSensor>();
+      var lens = sensor.NativeLens as agxSensor.CameraLensSingleElement;
+      var detector = sensor.NativePhotodetector as agxSensor.CameraCMOSSensor;
+      Assert.That( lens.isAutofocusEnabled(), Is.True );
+      Assert.That( lens.getMinimumFocusDistance(), Is.EqualTo( minimumFocus ).Within( 1e-6 ) );
+      Assert.That( sensor.Photodetector.AutoExposure, Is.True );
+      Assert.That( detector.getDynamicRangeReplacement(), Is.EqualTo( dynamicRange ) );
+      Assert.That( detector.getShutterSpeed(), Is.EqualTo( model == "DefaultCamera" ? 0.0065 : 0.01 ).Within( 1e-6 ) );
+      Assert.That( sensor.Lens.LensDistortion, Is.Null );
+    }
+
+    [Test]
+    public void TestCameraIlluminatorsRetainParametersAndAttachments()
+    {
+      var root = LoadOpenPLX( "camera_sensor.openplx", "CameraRig" );
+      var sensor = root.FindMappedObject( "logic" ).GetComponent<CameraSensor>();
+      var attachment = root.FindMappedObject( "light_connector" ).GetComponent<ObserverFrame>();
+      Assert.That( sensor.Illuminators.Count, Is.EqualTo( 2 ) );
+      var point = sensor.Illuminators.Single( light => light.IlluminatorType == Illuminator.Type.Point );
+      var spot = sensor.Illuminators.Single( light => light.IlluminatorType == Illuminator.Type.Spot );
+      Assert.That( point.Intensity, Is.EqualTo( 30.0f ) );
+      Assert.That( point.FlashDuration, Is.EqualTo( float.PositiveInfinity ) );
+      Assert.That( spot.Intensity, Is.EqualTo( 60.0f ) );
+      Assert.That( spot.FlashDuration, Is.EqualTo( 0.015f ) );
+      Assert.That( spot.ConeAngles.x, Is.EqualTo( 30.0f ).Within( 1e-4 ) );
+      Assert.That( spot.ConeAngles.y, Is.EqualTo( 50.0f ).Within( 1e-4 ) );
+      Assert.That( spot.Color, Is.EqualTo( new Color( 0.2f, 0.4f, 0.6f, 1.0f ) ) );
+      Assert.That( point.Attachment, Is.EqualTo( attachment ) );
+      Assert.That( spot.Attachment, Is.EqualTo( attachment ) );
+
+      var body = root.FindMappedObject( "body" ).GetComponent<RigidBody>();
+      body.Native.setPosition( new agx.Vec3( 2, 3, 4 ) );
+      Simulation.Instance.DoStep();
+      var pointLight = sensor.GetComponentsInChildren<Light>().Single( light => light.type == LightType.Point );
+      Assert.That( Vector3.Distance( pointLight.transform.position, attachment.transform.position ), Is.LessThan( 1e-5f ) );
+      Assert.That( Vector3.Angle( pointLight.transform.forward, -attachment.transform.right ), Is.LessThan( 0.01f ) );
+      Assert.That( Vector3.Distance( sensor.transform.position, sensor.Native.getFrame().getTranslate().ToHandedVector3() ), Is.LessThan( 1e-5f ) );
+    }
+
+    [TestCase( "KannalaBrandtCamera" )]
+    [TestCase( "UsenkoDemmelCamera" )]
+    public void TestCameraFisheyeDistortions( string model )
+    {
+      var root = LoadOpenPLX( "camera_sensor.openplx", model );
+      var sensor = root.FindMappedObject( "logic" ).GetComponent<CameraSensor>();
+      if ( model == "KannalaBrandtCamera" ) {
+        var distortion = sensor.Lens.LensDistortion as LensDistortionKannalaBrandt;
+        Assert.That( distortion, Is.Not.Null );
+        Assert.That( distortion.Coefficients, Is.EqualTo( new Vector4( 0.1f, 0.02f, 0.003f, 0.0004f ) ) );
+        Assert.That( distortion.Native.getK4(), Is.EqualTo( 0.0004 ).Within( 1e-7 ) );
+      }
+      else {
+        var distortion = sensor.Lens.LensDistortion as LensDistortionUsenkoDemmel;
+        Assert.That( distortion, Is.Not.Null );
+        Assert.That( distortion.Native.getXi(), Is.EqualTo( 0.4 ).Within( 1e-6 ) );
+        Assert.That( distortion.Native.getAlpha(), Is.EqualTo( 0.6 ).Within( 1e-6 ) );
+      }
+    }
+
+    [Test]
+    public void TestCameraUnsupportedDetectorIsReported()
+    {
+      LogAssert.Expect( LogType.Error, new Regex( ".*RectangularPhotodetector.*not implemented.*" ) );
+      var root = LoadOpenPLX( "camera_sensor.openplx", "UnsupportedDetectorCamera" );
+      Assert.That( root.GetComponentsInChildren<CameraSensor>(), Is.Empty );
+    }
+
+    [Test]
+    public void TestCameraUnsupportedNoiseIsReported()
+    {
+      LogAssert.Expect( LogType.Error, new Regex( ".*Poissonian Gaussian detector noise.*not supported.*" ) );
+      var root = LoadOpenPLX( "camera_sensor.openplx", "NoisyCamera" );
+      Assert.That( root.GetComponentsInChildren<CameraSensor>().Length, Is.EqualTo( 1 ) );
+    }
+
+    [Test]
     public void TestDoubleDistanceDistortionLidarError()
     {
       LogAssert.Expect( LogType.Error, new Regex( ".*distance distortion.*" ) );

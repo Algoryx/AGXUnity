@@ -35,6 +35,20 @@ namespace AGXUnity.Sensor
     [Min( 0.0f )]
     private float m_flashDuration = Mathf.Infinity;
 
+    [SerializeField]
+    [Tooltip( "Optional illumination attachment frame. When unset, the illuminator follows the camera." )]
+    private ObserverFrame m_attachment;
+
+    /// <summary>
+    /// Gets or sets the illumination attachment frame. Null attaches the light to the camera.
+    /// The frame's +X axis is the light's forward direction and +Z is up.
+    /// </summary>
+    public ObserverFrame Attachment
+    {
+      get => m_attachment;
+      set => PropertyUtil.Assign( ref m_attachment, value, this );
+    }
+
     public Type IlluminatorType
     {
       get => m_illuminatorType;
@@ -67,14 +81,28 @@ namespace AGXUnity.Sensor
 
     internal Light UnityLight { get; set; }
     internal agxSensor.CameraActiveIllumination NativeProxy { get; private set; }
+    private ObserverFrame m_configuredAttachment;
 
     internal void EnsureNativeProxy()
     {
-      if ( Native == null || NativeProxy != null || Parent?.Native == null )
+      if ( Native == null || Parent?.Native == null )
         return;
-      NativeProxy = Native.createCameraActiveIlluminationProxy().get();
-      NativeProxy.getFrame().setParent( Parent.Native.getFrame() );
-      Parent.Native.addChild( NativeProxy );
+
+      bool created = NativeProxy == null;
+      if ( created ) {
+        NativeProxy = Native.createCameraActiveIlluminationProxy().get();
+        Parent.Native.addChild( NativeProxy );
+      }
+      if ( created || m_configuredAttachment != Attachment ) {
+        var attachment = Attachment != null ? Attachment.GetInitialized<ObserverFrame>() : null;
+        if ( Attachment != null && attachment == null )
+          return;
+        // Keep a proxy-owned frame: sharing the observer's frame would let later
+        // reattachment mutate a frame owned by another component.
+        NativeProxy.getFrame().setParent( attachment != null ? attachment.Native.getFrame() : Parent.Native.getFrame() );
+        NativeProxy.getFrame().setLocalMatrix( agx.AffineMatrix4x4.identity() );
+        m_configuredAttachment = Attachment;
+      }
     }
 
     internal void SynchronizePose()
@@ -134,6 +162,8 @@ namespace AGXUnity.Sensor
         pointLight.setFlashDuration( FlashDuration );
       }
 
+      if ( NativeProxy != null )
+        EnsureNativeProxy();
       SynchronizeUnityLight();
     }
 
@@ -157,6 +187,17 @@ namespace AGXUnity.Sensor
         UnityLight.innerSpotAngle = ConeAngles.x;
       }
 
+      if ( NativeProxy != null )
+        SynchronizePose();
+      else if ( Attachment != null ) {
+        UnityLight.transform.SetPositionAndRotation( Attachment.transform.position,
+          Attachment.transform.rotation * CameraBackend.CameraAxes.inverse.rotation );
+      }
+      else {
+        UnityLight.transform.localPosition = Vector3.zero;
+        UnityLight.transform.localRotation = Quaternion.identity;
+      }
+
       UpdateLightIntensity();
     }
 
@@ -169,6 +210,7 @@ namespace AGXUnity.Sensor
       }
       if ( Native != null )
         CameraBackend.Instance.UnmapLight( Native );
+      m_configuredAttachment = null;
       UnityLight = null;
     }
 

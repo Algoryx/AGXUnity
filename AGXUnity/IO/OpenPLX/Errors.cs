@@ -106,6 +106,20 @@ namespace AGXUnity.IO.OpenPLX
     protected override string createErrorMessage() => $"Mapping of model '{m_modelName}' is not implemented by the mapper";
   }
 
+  public class UnsupportedCameraFeatureWarning : BaseWarning
+  {
+    private readonly string m_feature;
+
+    public UnsupportedCameraFeatureWarning( openplx.Core.Object source, string feature )
+      : base( source, AgxUnityOpenPLXErrors.Unimplemented )
+    {
+      m_feature = feature;
+    }
+
+    protected override string createErrorMessage() =>
+      $"The camera's {m_feature} is not supported by CameraSensor and will not be imported.";
+  }
+
   public class NullChildError : BaseError
   {
     public NullChildError( openplx.Core.Object source )

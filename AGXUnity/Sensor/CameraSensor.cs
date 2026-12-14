@@ -940,6 +940,10 @@ namespace AGXUnity.Sensor
       if ( AGXUnity.Utils.RenderingUtils.DetectPipeline() != Utils.RenderingUtils.PipelineType.Universal )
         Debug.LogWarning( "Camera sensors are designed to work with URP, which is not currently selected. Sensor might not work as intended" );
 
+      var attachment = transform.parent != null ? transform.parent.GetComponent<ObserverFrame>() : null;
+      if ( attachment != null && attachment.GetInitialized<ObserverFrame>() == null )
+        return false;
+
       Lens.InitializeOrSynchronize( this );
       Photodetector.InitializeOrSynchronize( this );
 
@@ -948,6 +952,10 @@ namespace AGXUnity.Sensor
                                              new agxSensor.ICameraActiveIlluminationRefVector() );
       Native = new agxSensor.Camera( new agx.Frame(), model, CameraBackend.Instance.createBackend() );
       CameraBackend.Instance.MapCamera( Native, this );
+      // Imported cameras are children of an observer frame. Parenting the native
+      // frame too makes the sensor follow its body during the native simulation step.
+      if ( attachment != null )
+        Native.getFrame().setParent( attachment.Native.getFrame() );
       SynchronizeNativePose();
       SensorEnvironment.Instance.GetInitialized<SensorEnvironment>().Native.add( Native );
 

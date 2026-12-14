@@ -1,38 +1,32 @@
-## AGXUnity.ScriptComponent extends UnityEngine.MonoBehaviour
-Since we’re managing native objects and MonoBehaviour in general has a bit undeterministic behavior, all objects handling native objects should inherit from ScriptComponent rather than MonoBehaviour.
-There’re also native objects that depends on other native objects. One example of this is constraints. The native constraints has to have native instances to the rigid bodies when the constraints are instantiated. To enable this, ScriptComponent has two important methods. “Initialize” where all native objects should be instantiated and “GetInitialized” which guarantees that the returned component is initialized with a valid native instance.
+# AGXUnity developer guide
 
-```c#
-public abstract class ScriptComponent : MonoBehaviour
-{
-  ...
-  /// <summary>
-  /// Initialize internal and/or native objects.
-  /// </summary>
-  /// <returns>true if successfully initialized</returns>
-  protected virtual bool Initialize();
-  ...
-  /// <summary>
-  /// Makes sure this component is returned fully initialized, if
-  /// e.g., your component depends on native objects in this.
-  /// </summary>
-  /// <typeparam name="T">Type of this component.</typeparam>
-  /// <returns>This component fully initialized, or null if failed.</returns>
-  public T GetInitialized<T>() where T : ScriptComponent;
-}
-```
+This guide covers component implementation, editor integration, rendering, import support, testing, and documentation. Follow the code style defined in [.editorconfig](.editorconfig).
 
-Example usage – create a (native) lock joint between two game objects containing rigid body components:
+## Creating components
 
-```c#
+All AGXUnity components should inherit from `ScriptComponent`. It coordinates initialization of native objects and their dependencies, property synchronization, and component lifecycle state.
+
+### Native initialization and dependencies
+
+Create native objects in `Initialize()` rather than implementing Unity's `Awake()` or `Start()` methods. `ScriptComponent` normally initializes during `Start()`, but another component can request initialization earlier through `GetInitialized<T>()`.
+
+Use these methods when working with native dependencies:
+
+- `Initialize()` creates the component's internal and native objects and returns `true` on success.
+- `GetInitialized<T>()` returns the component after successful initialization, or `null` if initialization fails. Use it before accessing another component's native object.
+- `GameObject.GetInitializedComponent<T>()`, from `AGXUnity.Utils`, finds and initializes a component on a GameObject. It also returns `null` if the component is missing.
+
+For example, the following initialization excerpt creates a native lock joint between two GameObjects containing rigid bodies. The owning component stores the GameObjects and `m_lock` in fields.
+
+```csharp
 protected override bool Initialize()
 {
-  // GetInitializedComponent is an AGXUnity extension to UnityEngine.GameObject.
-  // GetInitializedComponent == go.GetComponent<RigidBody>().GetInitialized<RigidBody>().
   AGXUnity.RigidBody rb1 = m_gameObject1.GetInitializedComponent<AGXUnity.RigidBody>();
   AGXUnity.RigidBody rb2 = m_gameObject2.GetInitializedComponent<AGXUnity.RigidBody>();
-  if ( rb1 == null || rb2 == null )
-    throw new NullReferenceException();
+  if ( rb1 == null || rb2 == null ) {
+    Debug.LogError( "Both GameObjects must have an initialized RigidBody.", this );
+    return false;
+  }
 
   m_lock = new agx.LockJoint( rb1.Native, rb2.Native );
   GetSimulation().add( m_lock );
@@ -41,177 +35,198 @@ protected override bool Initialize()
 }
 ```
 
-Each object is guaranteed to only receive one call to “Initialize”. The “Initialize” call is in general called during Unity “Start” phase.
-After the “Initialize” call the object receives a “property synchronization” update.
-Property synchronization
-When data is changed in the editor or when scenes are restored from file (e.g., loading a scene) it’s convenient to handle the data flow in properties rather than fields and update phases. Read more about this in [Propagation of data with AGXUnityEditor.BaseEditor\<T\>.](#propagation)
+Once initialization succeeds, subsequent calls to `GetInitialized<T>()` return the initialized component without calling `Initialize()` again. An initialization attempt that returns `false` can be retried, so clean up any partially created resources before reporting failure.
 
-As briefly described in previous section, ScriptComponents receives property synchronization update after the object has been initialized. Property synchronization is using reflection to match a private, serialized field to a public property with a matching name.
+After successful initialization, `ScriptComponent` synchronizes serialized property values to the newly created native objects. See [Properties and synchronization](#properties-and-synchronization).
 
-```c#
-// Private, serialized field.
-[SerializeField]
-private Vector3 m_myVectorValue = Vector3.zero;
-// Public property with matching name to m_myVectorValue.
-public Vector3 MyVectorValue
-{
-  get { return m_myVectorValue; }
-  set
-  {
-    m_myVectorValue = value;
-    if ( something != null )
-      something.SetValue( m_myVectorValue );
-  }
-}
-```
+### Enable, disable, and destruction
 
-The name of the property has to be the name of the field but without "m\_" and the first character capitalized. I.e., “MyVectorValue” is a match to “m\_myVectorValue”.
-Whenever there’s a match, the property synchronization implementation performs obj.MyVectorValue = obj.m\_myVectorValue, i.e., invoking the “set” method, passing the private field as value.
-The main benefit of this property synchronization is to write data to the native instances that were instantiated in the “Initialize” call. Consider the case where one presses “Play” in the editor or when a built application starts:
+Implement `OnEnable()` and `OnDisable()` so that the component's native behavior follows its enabled state. Prefer enabling and disabling the native representation where possible. Otherwise, remove it from the simulation when disabled and add it again when enabled.
 
-1. Serialized data is restored from file (to the serialized private and public fields).
-2. ScriptComponent objects are initialized (“Initialize” is called) – native objects are created.
-3. Property synchronization.
+Handle callbacks that occur before native initialization, and ensure the native object respects the component's current enabled state when it is first created. If a component cannot support disabling, document the reason in code and notify the user of the limitation.
 
-## Extending the Unity 3D editor
-The AGXUnity plugin is linked to the native AGX Dynamics physics engine – having the simulated objects in the native environment. When values/properties etc. are changed from within the editor or a script, the data has to be propagated to the native environment – when needed.
+In `OnDestroy()`, remove native objects from the simulation, unregister callbacks and listeners, and release owned resources. Cleanup must also work after partial initialization and during simulation teardown. Check whether the simulation still exists before accessing it, and call `base.OnDestroy()` so that `ScriptComponent` can perform its own cleanup. The lock-joint example above also needs these enable/disable and destruction implementations.
 
-The native objects are in general instantiated when Unity performs the “Start” calls. This means that all data has to be stored in the managed environment and then written down to the native environment when the managed object receives the “Start”/initialize call. Since all data is present in the Unity managed environment the serialization is trivial (automatic).
+### Parent components and subcomponents
 
+When a component naturally separates into a parent and subcomponents, use the `Subcomponent<,>` base class to handle synchronization between them. If the parent stores subcomponents in a list, use `SubcomponentList<,>` to manage that collection.
 
-### <a name="propagation"> Propagation of data with AGXUnityEditor.BaseEditor\<T\></a>
-The BaseEditor class is essential for the propagation of data from the managed to the native environment while using the editor. BaseEditor extends UnityEditor.Editor and it’s basically GUI code that you see in the “Inspector” tab in Unity.
+## Properties and synchronization
 
-Main features of the BaseEditor class is that it can:
-- Visualize C# properties.
-- Invoke “get” and “set” of C# properties when e.g., a value is changed.
-- Invoke methods (when pressing a button).
-- Handles custom attributes such as “This value must be larger than 0”.
-- Like the default Unity editor class, visualize and change serializable fields.
+Keep persistent configuration in Unity-serialized managed fields. Native objects are normally created at initialization, so property setters must work both before and after the native representation exists:
 
-Using properties instead of serializable fields makes it a lot easier to handle the data flow. Take for example the value of the mass of a rigid body.
+1. Validate and store the managed value.
+2. Apply it to the native object if one exists.
 
-```c#
-// Public field, automatically serialized and
-// visible in the editor.
-public float Mass = 1.0f;
-```
+Use `PropertyUtil.Assign` wherever possible when implementing properties. The explicit setter below illustrates the data flow that property assignment must preserve; it is an excerpt from a component that owns a native rigid body in `m_native`.
 
-Having the mass as a field like this, we have to have at least one more line somewhere in the code where we assign it to the native rigid body instance.
-Using properties instead will in general result in more code but enables a solid workflow, minimizing the risk of forgetting to propagate the data and maximizing the understanding when and how the data flows.
-
-```c#
-// Tell Unity we want serialization of this private field.
+```csharp
 [SerializeField]
 private float m_mass = 1.0f;
+
 public float Mass
 {
-  get
-  {
-    return m_mass;
-  }
+  get => m_mass;
   set
   {
-    if ( value <= 0.0f )
+    if ( value <= 0.0f ) {
       return;
+    }
 
     m_mass = value;
-
-    // Synchronize to native instance if created.
-    if ( m_native != null )
+    if ( m_native != null ) {
       m_native.getMassProperties().setMass( m_mass );
-  }
-}
-```
-
-Since “m\_mass” is private, it won’t be shown in the Inspector tab. Property “Mass” is public so it will be visualized and using BaseEditor the “set” method will be invoked when the value of the mass has been changed. If we have an instance of the native object, we can assign the new value directly.
-
-### How to enable AGXUnityEditor.BaseEditor for an object
-For Unity to use a custom editor to render the GUI under the “Inspector” tab, the class implementing the “OnInspectorGUI” method has to carry the attribute “CustomEditor”.
-Consider the following, simple class that prints the input value to property “Test”:
-
-```c#
-public class TestComponent : MonoBehaviour
-{
-  [SerializeField]
-  private float m_test = 0.5f;
-  public float Test
-  {
-    get { return m_test; }
-    set
-    {
-      Debug.Log( value );
-      m_test = value;
     }
   }
 }
 ```
 
-**Note:** The type constraint is BaseEditor is UnityEngine.Object
+This keeps native updates with the property assignment rather than distributing them across unrelated update methods. Scripts should use the property when changing configuration.
 
-Assigning the script to a game object a text field labeled “Text” will appear with value “0.5”. Using the default editor, changing the value, won’t show the debug print.
+`PropertySynchronizer` uses reflection to pair backing fields with public properties. Name the serialized field with an `m_` prefix and the property with the same name after removing the prefix and capitalizing the first letter. For example, `m_mass` matches `Mass`, and `m_myVectorValue` matches `MyVectorValue`. The property needs a public setter.
 
-To enable the BaseEditor functionality, add a new script in any folder named “Editor”, with the following class:
+After initialization, synchronization effectively performs `component.Mass = component.m_mass`, invoking the setter with the stored field value. The normal startup sequence is:
 
-```c#
+1. Unity restores serialized managed fields from the scene or prefab.
+2. `ScriptComponent.Initialize()` creates native objects and initializes dependencies.
+3. Property synchronization applies the stored values through the matching setters.
+
+A setter must therefore apply the stored value to a newly created native object even when the managed value has not changed.
+
+Unity serializes fields rather than C# properties. A private field marked `[SerializeField]` can appear in the default Inspector, but editing that field does not automatically invoke its matching property setter. Ensure Inspector edits reach the native object as described in [Propagating Inspector changes](#propagation).
+
+## Native event listeners
+
+Listeners such as `agxSDK.StepEventListener` and `agxSDK.ContactEventListener` have both a managed C# implementation and a native C++ representation. Keep a managed reference for as long as native code can invoke the listener. Adding it to a native simulation alone does not keep the C# callback implementation alive.
+
+Avoid creating a listener only as a temporary argument:
+
+```csharp
+// The managed listener can be garbage-collected while native code still uses it.
+GetSimulation().add( new MyListener() );
+```
+
+Instead, store the listener in a field. For example, these excerpts retain a step listener and release it during component destruction:
+
+```csharp
+private class MyListener : agxSDK.StepEventListener
+{
+  public override void pre( double time )
+  {
+    // Perform work before the simulation step.
+  }
+}
+
+private MyListener m_listener = null;
+
+protected override bool Initialize()
+{
+  m_listener = new MyListener();
+  GetSimulation().add( m_listener );
+  return base.Initialize();
+}
+
+protected override void OnDestroy()
+{
+  if ( m_listener != null ) {
+    if ( Simulation.HasInstance ) {
+      GetSimulation()?.remove( m_listener );
+    }
+
+    m_listener.Dispose();
+    m_listener = null;
+  }
+
+  base.OnDestroy();
+}
+```
+
+Also implement listener activation and deactivation according to the component's enable/disable behavior. Remove the listener from the simulation before disposing it while the simulation is alive. Losing the managed reference too early can cause callback failures, including `NullReferenceException` in the generated C#-to-C++ bridge.
+
+## Extending the Unity editor
+
+### Inspectors and reusable drawers
+
+Prefer Unity's default Inspector rendering and reusable drawers for new components. Historically, custom inspectors were implemented through AGXUnity tools bound to components. Use custom inspector code where the default rendering and reusable drawers do not meet the component's needs.
+
+<a id="propagation"></a>
+
+### Propagating Inspector changes
+
+Whether values are changed through scripts or the Inspector, changes must reach the native representation when it exists. When extending default Inspector rendering, ensure that editing serialized fields triggers the necessary property assignment or synchronization. Initialization synchronization alone does not handle later Inspector edits during simulation.
+
+Existing components use `AGXUnityEditor.InspectorEditor`, which supports:
+
+- Displaying fields and C# properties.
+- Invoking property getters and setters when values are edited.
+- Invoking methods exposed as Inspector buttons.
+- Handling AGXUnity inspector attributes, including value constraints.
+
+When maintaining an inspector that uses this infrastructure, register it with Unity using `[CustomEditor]` and keep its implementation in an `Editor` folder or editor-only assembly. For example, an existing component can use:
+
+```csharp
 using UnityEditor;
 
-[CustomEditor( typeof( TestComponent ) ) ]
-class TestComponentEditor : AGXUnityEditor.BaseEditor<TestComponent>
+[CustomEditor( typeof( TestComponent ) )]
+[CanEditMultipleObjects]
+public class TestComponentEditor : AGXUnityEditor.InspectorEditor
 {
 }
 ```
 
-The TestComponent will be rendered the same in the Inspector tab, but when changing the value, the new value will be printed in the Console tab.
+Here, `TestComponent` is the component being edited.
 
-## Using EventListeners
-EventListeners such as agxSDK.StepEventListener and agxSDK.ContactEventListeners has both a C# implementation (your code implementing the virtual methods) and a C++ implementation (the C# - C++ bridge). It is important to keep a reference to the C# object even though the listener object is added to a simulation.
+### Tools and authoring experience
 
-Wrong way:
+For each new component, consider whether additional tools would improve the user experience. These can include Scene view gizmos, editor windows, keybindings, and GUI buttons on the component.
 
-```c#
-public class TestListener : ScriptComponent {
-  class MyListener : agxSDK.StepEventListener
-  {
-    private override void pre(double t)
-    {
-    }
-  }
+Decide whether each tool is editor-specific or should also work in built applications. Keep editor-only dependencies out of runtime code, and make any intended runtime tooling available in builds.
 
-  protected override bool Initialize()
-  {
-    // A C# instance is created, the C++ representation will be added to the simulation.
-    // However, later when GC is run, the C# implementation will be deleted and C++ will try to call an object that does no longer exist!
-    // At some point you will get:
-    //    NullReferenceException: Object reference not set to an instance of an object
-    //    at agxSDK.StepEventListener.SwigDirectorpost (Double arg0) [0x00000] in <filename unknown>:0     
-    GetSimulation().add(new MyListener());
-  }
-}
+## Rendering
 
+The Universal Render Pipeline (URP) is the only officially supported render pipeline.
 
-```
+Use Unity's built-in rendering components where possible. When those do not fit the component's rendering needs, prefer the `DrawMesh*` family of drawing methods.
 
-Correct way:
+## API changes and serialized data migration
 
-```c#
-public class TestListener : ScriptComponent {
-  class MyListener : agxSDK.StepEventListener
-  {
-    private override void pre(double t)
-    {
-    }
-  }
+When introducing API changes, add a migration through `PerformMigration()` for affected serialized data. Check `m_serializationVersion` against the version threshold for the change so that older data is converted without reapplying the migration to newer data. Return `true` when a migration was performed and `false` otherwise.
 
-  private: agxSDK.StepEventListener m_listener = null;
-  
-  protected override bool Initialize()
-  {
-    // A C# instance is created, we will keep a reference to it!
-    m_listener = new MyListener();
-    GetSimulation().add(m_listener);
-  }
-}
+`ScriptComponent` invokes this method during deserialization when the stored version differs from `CurrentSerializationVersion`. Coordinate the threshold with the serialization version and version log in `ScriptComponent`.
 
+Unity restricts which APIs can be used during serialization and deserialization. Keep migrations within those restrictions and defer work that requires other Unity APIs until an appropriate lifecycle or editor callback.
 
-```
+## OpenPLX and .agx import
+
+As part of implementing support for a component, add support for importing it from OpenPLX and `.agx` files. Include signal routing so that imported signals reach the native object and outputs are routed back correctly.
+
+When a model or feature is unsupported, notify the user and explain why it cannot be imported. Import support should be covered by the tests below.
+
+## Unit tests
+
+For every new component, cover at least:
+
+- Adding components to and removing components from an existing simulation, including error handling for invalid creation and removal.
+- Destroying components and verifying that their resources are cleaned up.
+- Enabling and disabling components in a running simulation.
+- Changing properties of initialized components during simulation and verifying that the native object stays synchronized.
+
+When implementing OpenPLX support, also verify that:
+
+- An OpenPLX model containing the component loads successfully.
+- Signals route correctly both to and from the native object.
+- Unsupported models fail with a notification that explains the reason to the user.
+
+Existing runtime and editor tests are in [Tests/Runtime](Tests/Runtime) and [Tests/Editor](Tests/Editor). OpenPLX import tests are in [OpenPLXTests.cs](Tests/Runtime/OpenPLXTests.cs), and shared simulation helpers are in [TestUtils.cs](Tests/TestUtils.cs).
+
+## Tutorials, examples, and component documentation
+
+For every new component, explicitly decide whether to extend an existing example, create a new example, or provide no example. Document the decision and the reasoning behind it.
+
+Component documentation should include:
+
+- A screenshot of the component in its default configuration.
+- A description of what the component does and what each parameter controls.
+- A video showing the component in a simulation, when applicable.
+- A link to the corresponding entry in the AGX manual.
+- A script example demonstrating any non-trivial scripting usage.
