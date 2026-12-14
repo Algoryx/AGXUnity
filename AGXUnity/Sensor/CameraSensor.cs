@@ -220,6 +220,8 @@ namespace AGXUnity.Sensor
       m_resolution = new Vector2Int( Mathf.Max( 1, m_resolution.x ),
                                      Mathf.Max( 1, m_resolution.y ) );
 
+      Parent?.EnsureRenderTexture();
+
       var camera = Parent?.CameraComponent;
       if ( camera != null ) {
         camera.sensorSize = SensorSize * 1000.0f;
@@ -326,7 +328,7 @@ namespace AGXUnity.Sensor
       }
     }
 
-    private void EnsureRenderTexture()
+    internal void EnsureRenderTexture()
     {
       if ( Output != null && Output.width == Photodetector.Resolution.x && Output.height == Photodetector.Resolution.y ) {
         if ( CameraComponent.targetTexture != Output )
