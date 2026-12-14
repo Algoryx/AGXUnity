@@ -657,8 +657,11 @@ namespace AGXUnityEditor
       // If the active tool is hiding the position/rotation/scale handles
       // we ignore this 'auto-hiding'.
       if ( !ToolManager.IsHidingDefaultTools ) {
-        bool mouseOverHierarchy = EditorWindow.mouseOverWindow != null &&
-                                  EditorWindow.mouseOverWindow.GetType().FullName == "UnityEditor.SceneHierarchyWindow";
+        var windowType = EditorWindow.mouseOverWindow?.GetType().FullName;
+        bool mouseOverHierarchy =
+          windowType == "UnityEditor.SceneHierarchyWindow" ||
+          windowType == "Unity.Hierarchy.Editor.HierarchyWindow";
+
 
         // Assigns and saves 'state' in editor data for game object with OnSelectionProxy.
         // If OnSelectionProxy is present the given state is returned.
@@ -780,6 +783,8 @@ namespace AGXUnityEditor
         var dataAndRuntimePath = AGXUnity.IO.Environment.Get( AGXUnity.IO.Environment.Variable.AGX_PLUGIN_PATH );
         envInstance.getFilePath( agxIO.Environment.Type.RESOURCE_PATH ).pushbackPath( dataAndRuntimePath + "/data" );
         envInstance.getFilePath( agxIO.Environment.Type.RUNTIME_PATH ).pushbackPath( dataAndRuntimePath );
+
+        envInstance.setEnableEmbeddedComponents( true );
       }
       // Check if user would like to initialize AGX Dynamics with an
       // installed (or Algoryx developer) version.
@@ -788,12 +793,19 @@ namespace AGXUnityEditor
           return EnvironmentState.Uninitialized;
       }
 
-      // This validate is only for "license status" window so
-      // the user will be noticed when something is wrong.
+      // Complete license loading (including floating checkout) before deciding
+      // whether to notify the user. Native initialization failures are separate.
       try {
-        AGXUnity.LicenseManager.LoadFile();
+        // Native initialization may find a license in the AGX installation.
+        // Prefer a floating file in this project unless the seat was returned.
+        AGXUnity.LicenseManager.LoadFile( allowFloating: AGXUnity.LicenseManager.AutomaticFloatingCheckoutEnabled,
+                                        preferFloating: true );
 
         AGXUnity.NativeHandler.Instance.ValidateLicense();
+        if ( AGXUnity.NativeHandler.Instance.Initialized ) {
+          LicenseWarnings.Capture( AGXUnity.LicenseInfo.Create() );
+          LicenseWarnings.ScheduleStartupWarning();
+        }
       }
       catch ( Exception ) {
         return EnvironmentState.Uninitialized;

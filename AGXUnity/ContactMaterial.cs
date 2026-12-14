@@ -1,5 +1,6 @@
 ﻿using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace AGXUnity
 {
@@ -128,6 +129,7 @@ namespace AGXUnity
     /// Get or set Young's modulus of this contact material.
     /// </summary>
     [ClampAboveZeroInInspector]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "This specifies the stiffness of the contact between the interacting geometries/bodies" )]
     public float YoungsModulus
     {
@@ -150,6 +152,7 @@ namespace AGXUnity
     /// Get or set surface viscosity of this contact material.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "The viscosity of a surface material is the same thing as compliance but for friction in contacts" )]
     public Vector2 SurfaceViscosity
     {
@@ -174,6 +177,7 @@ namespace AGXUnity
     /// Get or set friction coefficients of this contact material.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "The coefficients of friction in the friction frame (default: world frame)" )]
     public Vector2 FrictionCoefficients
     {
@@ -198,6 +202,7 @@ namespace AGXUnity
     /// Get or set restitution of this contact material.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "This defines the \"bounciness\" of a contact." )]
     public float Restitution
     {
@@ -211,24 +216,25 @@ namespace AGXUnity
     }
 
     /// <summary>
-    /// Damping of the contact constraint, paired with property Damping.
+    /// Attenuation of the contact constraint, paired with property Attenuation.
     /// </summary>
     [SerializeField]
-    private float m_damping = 4.5f / 60.0f;
+    [FormerlySerializedAs( "m_damping" )]
+    private float m_attenuation = 4.5f;
 
     /// <summary>
-    /// Damping of the contact constraint. Default: 4.5 / 60 = 0.075.
+    /// Attenuation of the contact constraint. Default: 2.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
-    [Tooltip( "This defines the time it should take for the solver to restore an overlap. A higher value will lead to higher restoration forces as overlaps should be minimized faster" )]
-    public float Damping
+    [Tooltip( "This defines the number of integration steps the solver is given to satisfy the constraint. A higher value will lead to higher restoration forces as overlaps should be minimized faster" )]
+    public float Attenuation
     {
-      get { return m_damping; }
+      get { return m_attenuation; }
       set
       {
-        m_damping = value;
+        m_attenuation = value;
         if ( Native != null )
-          Native.setDamping( m_damping );
+          Native.setAttenuation( m_attenuation );
       }
     }
 
@@ -242,6 +248,7 @@ namespace AGXUnity
     /// Adhesive force of the contacts with this contact material.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "Determines a force used for keeping colliding objects together" )]
     public float AdhesiveForce
     {
@@ -266,7 +273,8 @@ namespace AGXUnity
     /// at higher overlap, the (usual) contact force.
     /// </summary>
     [ClampAboveZeroInInspector( true )]
-    [Tooltip( "allowed overlap from surface for resting contact. At this overlap, no force is applied. At lower overlap, the adhesion force will work, at higher overlap, the (usual) contact force" )]
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
+    [Tooltip( "Allowed overlap from surface for resting contact. At this overlap, no force is applied. At lower overlap, the adhesion force will work, at higher overlap, the (usual) contact force" )]
     public float AdhesiveOverlap
     {
       get { return m_adhesiveOverlap; }
@@ -287,6 +295,7 @@ namespace AGXUnity
     /// <summary>
     /// Enable/disable contact area approach of contacts using this contact material.
     /// </summary>
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "If set to “true”, an approximation to the contact area will be geometrically computed for each contact involving this contact material. For each contact, its area will then be evenly distributed between its contact points. The contact compliance will be scaled with the inverse of the area for each contact point." )]
     public bool UseContactArea
     {
@@ -308,6 +317,7 @@ namespace AGXUnity
     /// <summary>
     /// Contact reduction mode, default Geometry.
     /// </summary>
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( " Specifies at which level the contact reduction algorithm should be run. None, Geometry, or Geometry and Rigidbody" )]
     public ContactReductionType ContactReductionMode
     {
@@ -329,6 +339,7 @@ namespace AGXUnity
     /// <summary>
     /// Contact reduction level when contact reduction is enabled (ContactReductionMode != None).
     /// </summary>
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [Tooltip( "Contact reduction level when contact reduction is enabled (ContactReductionMode != None)" )]
     public ContactReductionLevelType ContactReductionLevel
     {
@@ -362,6 +373,7 @@ namespace AGXUnity
     /// The primary (x) friction coefficient is used along the wire and the secondary (y) is
     /// along the contact edge on the object the wire interacts with.
     /// </summary>
+    [DynamicallyShowInInspector( nameof( IsNotTerrainWheelForceModel ) )]
     [ClampAboveZeroInInspector( true )]
     [Tooltip( "Wire friction coefficients of this contact material, used by the contact nodes on a wire. The primary (x) friction coefficient is used along the wire and the secondary (y) is along the contact edge on the object the wire interacts with." )]
     public Vector2 WireFrictionCoefficients
@@ -377,6 +389,8 @@ namespace AGXUnity
       }
     }
 
+    private bool IsNotTerrainWheelForceModel => ( FrictionModel != null ) ? FrictionModel.IsNotTerrainWheelForceModel : true;
+
     public ContactMaterial RestoreLocalDataFrom( agx.ContactMaterial contactMaterial )
     {
       YoungsModulus         = Convert.ToSingle( contactMaterial.getYoungsModulus() );
@@ -385,7 +399,7 @@ namespace AGXUnity
       FrictionCoefficients  = new Vector2( Convert.ToSingle( contactMaterial.getFrictionCoefficient( agx.ContactMaterial.FrictionDirection.PRIMARY_DIRECTION ) ),
                                            Convert.ToSingle( contactMaterial.getFrictionCoefficient( agx.ContactMaterial.FrictionDirection.SECONDARY_DIRECTION ) ) );
       Restitution           = Convert.ToSingle( contactMaterial.getRestitution() );
-      Damping               = Convert.ToSingle( contactMaterial.getDamping() );
+      Attenuation           = Convert.ToSingle( contactMaterial.getAttenuation() );
       AdhesiveForce         = Convert.ToSingle( contactMaterial.getAdhesion() );
       AdhesiveOverlap       = Convert.ToSingle( contactMaterial.getAdhesiveOverlap() );
       UseContactArea        = contactMaterial.getUseContactAreaApproach();
@@ -478,7 +492,13 @@ namespace AGXUnity
       m_contactMaterial = GetSimulation().getMaterialManager().getOrCreateContactMaterial( m1, m2 );
 
       if ( FrictionModel != null ) {
-        m_contactMaterial.setFrictionModel( FrictionModel.GetInitialized<FrictionModel>().Native );
+        if ( FrictionModel.Type == FrictionModel.EType.TerrainWheelForceModel ) {
+          agxTerrain.TerrainWheel.configureContactMaterial( m_contactMaterial );
+        }
+        else {
+          m_contactMaterial.setFrictionModel( FrictionModel.GetInitialized<FrictionModel>().Native );
+        }
+
         // When the user changes friction model type (enum = BoxFriction, ScaleBoxFriction etc.)
         // the friction model object will create a new native instance. We'll receive callbacks
         // when this happens so we can assign it to our native contact material.
@@ -507,6 +527,16 @@ namespace AGXUnity
     {
       if ( Native != null )
         Native.setFrictionModel( frictionModel );
+    }
+
+    protected override bool PerformMigration()
+    {
+      if ( m_serializationVersion < 3 ) {
+        // We can't access the simulations delta time or Unity's so we assume a dt of 0.02 or a frequency of 50hz
+        m_attenuation *= 50.0f;
+        return true;
+      }
+      return false;
     }
   }
 }

@@ -121,6 +121,9 @@ namespace AGXUnityTesting.Runtime
       var cartRB = FindComponentByName<RigidBody>("inverted_pendulum/PendulumScene/cart");
       var rodRB = FindComponentByName<RigidBody>("inverted_pendulum/PendulumScene/rod");
 
+      // SNAP does not work properly for this model so allow model to "settle" manually until this is fixed
+      yield return TestUtils.SimulateSeconds( 1.0f );
+
       rodRB.Native.addForceAtLocalPosition( new agx.Vec3( 25, 0, 0 ), new agx.Vec3( 0, 0, 1 ) );
 
       yield return TestUtils.SimulateSeconds( 4.0f );
@@ -673,10 +676,36 @@ namespace AGXUnityTesting.Runtime
     [Test]
     public void TestDoubleDistanceDistortionLidarError()
     {
+      LogAssert.Expect( LogType.Error, new Regex( ".*distance distortion.*" ) );
+
       var go = OpenPLXImporter.ImportOpenPLXFile<GameObject>(
         TestDataFolder + "/simple_lidar.openplx", default, null, "DoubleDistanceDistortionLidar" );
+    }
 
-      LogAssert.Expect( LogType.Error, new Regex( ".*distance distortion.*" ) );
+    [Test]
+    public void TestMapperErrorsSurviveGarbageCollection()
+    {
+      var data = new MapperData();
+      data.ErrorReporter = new openplx.ErrorReporter();
+      var errorReference = ReportErrorForGarbageCollectionTest( data );
+
+      System.GC.Collect();
+      System.GC.WaitForPendingFinalizers();
+      System.GC.Collect();
+
+      Assert.That( errorReference.IsAlive, Is.True, "Managed error callbacks must stay alive while the mapper retains native errors" );
+      var errors = data.ErrorReporter.getErrors();
+      Assert.That( errors.Count, Is.EqualTo( 1 ) );
+      Assert.That( errors[ 0 ].getMessage( true ), Does.Contain( "gc-test.openplx" ) );
+      System.GC.KeepAlive( data );
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl( System.Runtime.CompilerServices.MethodImplOptions.NoInlining )]
+    private static System.WeakReference ReportErrorForGarbageCollectionTest( MapperData data )
+    {
+      var error = new FileDoesNotExistError( "gc-test.openplx" );
+      data.ReportError( error );
+      return new System.WeakReference( error );
     }
 
     [Test]
@@ -713,6 +742,23 @@ namespace AGXUnityTesting.Runtime
       Assert.NotNull( track );
 
       Assert.True( track.Material != null );
+    }
+
+    [TestCase( "attribute_naming.openplx", "BaseScene.child.nested.backticks" )]
+    [TestCase( "attribute_naming.openplx", "child.nested.backticks" )]
+    [TestCase( "attribute_naming.openplx", "BaseScene.backtick.child.nested.backticks" )]
+    [TestCase( "attribute_naming.openplx", "backtick.child.nested.backticks" )]
+    [TestCase( "TestBundle/attribute_naming.openplx", "Test.BaseScene.child.nested.backticks" )]
+    [TestCase( "TestBundle/attribute_naming.openplx", "child.nested.backticks" )]
+    [TestCase( "TestBundle/attribute_naming.openplx", "Test.BaseScene.backtick.child.nested.backticks" )]
+    [TestCase( "TestBundle/attribute_naming.openplx", "backtick.child.nested.backticks" )]
+    public void TestFindNestedNativeFindsRelative( string openplxFile, string declaration )
+    {
+      var go = LoadOpenPLX(openplxFile);
+      Assert.NotNull( go, "Failed to import OpenPLX file" );
+
+      Assert.NotNull( go.FindMappedObject( declaration ), "A mapped representation of the declaration should be found" );
+      Assert.NotNull( go.FindNestedNative( declaration ), "A native OpenPLX object of the declaration should be found" );
     }
   }
 }

@@ -27,8 +27,14 @@ namespace AGXUnityEditor
         return null;
 
       var parent = command.context as GameObject;
+      var views = SceneView.sceneViews;
       if ( parent != null )
         go.transform.SetParent( parent.transform, false );
+      else if ( SceneView.sceneViews.Count > 0 ) {
+        var view = SceneView.sceneViews[0] as SceneView;
+        if ( view != null )
+          view.MoveToView( go.transform );
+      }
 
       AGXUnity.Rendering.ShapeVisual.Create( go.GetComponent<T>() );
 
@@ -297,6 +303,13 @@ namespace AGXUnityEditor
     public static GameObject CreateTrack( MenuCommand command )
     {
       return Selection.activeGameObject = CreateModel<Track>( command );
+    }
+
+    [MenuItem( "AGXUnity/Model/Deformable Terrain Wheel", priority = 50 )]
+    [MenuItem( "GameObject/AGXUnity/Model/Deformable Terrain Wheel", validate = false, priority = 10 )]
+    public static GameObject CreateDeformableTerrainWheel( MenuCommand command )
+    {
+      return Selection.activeGameObject = CreateModel<DeformableTerrainWheel>( command );
     }
 
     [MenuItem( "AGXUnity/Model/Deformable Terrain", priority = 50 )]
@@ -574,6 +587,12 @@ namespace AGXUnityEditor
     public static void ConvertRenderingMaterials()
     {
       Windows.ConvertMaterialsWindow.Open();
+    }
+
+    [MenuItem( "AGXUnity/Utils/Convert PhysX components to AGX", priority = 80 )]
+    public static void ConvertPhysXToAGX()
+    {
+      Windows.ConvertPhysXToAGXWindow.Open();
     }
 
     [MenuItem( "AGXUnity/Settings...", priority = 81 )]
