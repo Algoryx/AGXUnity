@@ -37,7 +37,7 @@ protected override bool Initialize()
 
 Once initialization succeeds, subsequent calls to `GetInitialized<T>()` return the initialized component without calling `Initialize()` again. An initialization attempt that returns `false` can be retried, so clean up any partially created resources before reporting failure.
 
-After successful initialization, `ScriptComponent` synchronizes serialized property values to the newly created native objects. See [Properties and synchronization](#properties-and-synchronization).
+For new components, explicitly synchronize the stored configuration after creating native objects. `ScriptComponent` also runs the legacy property synchronizer after successful initialization, but new components should use the workflow described in [Properties and synchronization](#properties-and-synchronization).
 
 ### Enable, disable, and destruction
 
@@ -53,47 +53,58 @@ When a component naturally separates into a parent and subcomponents, use the `S
 
 ## Properties and synchronization
 
-Keep persistent configuration in Unity-serialized managed fields. Native objects are normally created at initialization, so property setters must work both before and after the native representation exists:
+### Recommended workflow for new components
 
-1. Validate and store the managed value.
-2. Apply it to the native object if one exists.
+Use the explicit synchronization workflow implemented by [CameraSensor](AGXUnity/Sensor/CameraSensor.cs) for new components. Keep persistent configuration in Unity-serialized managed fields and implement `AGXUnity.Util.INativeSynchronizer` on the component.
 
-Use `PropertyUtil.Assign` wherever possible when implementing properties. The explicit setter below illustrates the data flow that property assignment must preserve; it is an excerpt from a component that owns a native rigid body in `m_native`.
+1. Expose configuration through public properties. Use `PropertyUtil.Assign( ref field, value, this )` in setters, validating the value as needed. This stores changed values and immediately calls `SynchronizeNative()`. Scripts should use these properties.
+2. Implement `SynchronizeNative()` to normalize the serialized configuration and apply it to any existing native objects. It must also work before initialization, including in edit mode. Create the component's initial native representation in `Initialize()`. Once the parent is initialized, synchronization can create or replace owned native subcomponents when configuration changes, as the camera's collection reconciliation does.
+3. Explicitly call `SynchronizeNative()` after creating native objects in `Initialize()`. `PropertyUtil.Assign` skips equal values, so assigning a property its existing value is not a way to initialize or resynchronize native state.
+4. Let the inherited `ScriptComponent.OnValidate()` queue Inspector changes for synchronization. If overriding `OnValidate()`, call `base.OnValidate()` and avoid Unity or native API calls there: Unity can invoke it off the main thread.
+5. Keep configuration updates in the synchronization methods. Use update and simulation callbacks for behavior that changes with time, such as autofocus, rather than polling every configuration field for changes.
+
+Unity's Inspector writes serialized fields directly, bypassing property setters. For this reason, synchronization must validate the fields too. `ScriptComponent.SynchronizePendingNativeChanges()` drains the queued changes on the main thread before editor updates and before simulation step callbacks. In play mode it waits until the component has initialized successfully.
+
+For example, these members belong to a component implementing `INativeSynchronizer` that owns a native rigid body in `m_native`:
 
 ```csharp
 [SerializeField]
+[Tooltip( "Mass of the rigid body in kilograms. Must be positive." )]
 private float m_mass = 1.0f;
 
+/// <summary>
+/// Gets or sets the rigid body's mass in kilograms, clamped to at least 0.001 kg.
+/// </summary>
 public float Mass
 {
   get => m_mass;
-  set
-  {
-    if ( value <= 0.0f ) {
-      return;
-    }
+  set => PropertyUtil.Assign( ref m_mass, Mathf.Max( 0.001f, value ), this );
+}
 
-    m_mass = value;
-    if ( m_native != null ) {
-      m_native.getMassProperties().setMass( m_mass );
-    }
-  }
+public void SynchronizeNative()
+{
+  m_mass = Mathf.Max( 0.001f, m_mass );
+  m_native?.getMassProperties().setMass( m_mass );
 }
 ```
 
-This keeps native updates with the property assignment rather than distributing them across unrelated update methods. Scripts should use the property when changing configuration.
+For nested configuration, use `Subcomponent<ParentT, NativeT>`. Create the native object in `InitializeNative()` and normalize and apply configuration in `NativeSync()`. The parent calls `InitializeOrSynchronize( this )` during initialization; this binds the parent, creates missing native state, and explicitly synchronizes it. Use `Bind( this )` when configuration needs its parent before native initialization, and call `Disconnect()` when removing or destroying an owned subcomponent. Implement `DisposeNative()` to release its resources.
 
-`PropertySynchronizer` uses reflection to pair backing fields with public properties. Name the serialized field with an `m_` prefix and the property with the same name after removing the prefix and capitalizing the first letter. For example, `m_mass` matches `Mass`, and `m_myVectorValue` matches `MyVectorValue`. The property needs a public setter.
+For collections, use `SubcomponentList<,>` and subscribe to `OnChange` so additions, removals, and reordering reconcile native state immediately. Inspector edits still arrive through the parent's deferred synchronization. Unsubscribe during destruction. See the camera's lens, photodetector, illuminators, and outputs for examples.
 
-After initialization, synchronization effectively performs `component.Mass = component.m_mass`, invoking the setter with the stored field value. The normal startup sequence is:
+### Legacy property synchronization
 
-1. Unity restores serialized managed fields from the scene or prefab.
-2. `ScriptComponent.Initialize()` creates native objects and initializes dependencies.
-3. Property synchronization applies the stored values through the matching setters.
+`AGXUnity.Utils.PropertySynchronizer` belongs to the old synchronization system. Maintain it where existing components depend on it; use the explicit workflow above for new components.
 
-A setter must therefore apply the stored value to a newly created native object even when the managed value has not changed.
+The legacy synchronizer uses reflection to pair backing fields with public setters. For example, `m_mass` matches `Mass` and `m_myVectorValue` matches `MyVectorValue`. After initialization it effectively performs `component.Mass = component.m_mass`. Setters used by this legacy mechanism must apply the stored value even when the managed value has not changed. This requirement does not apply to the equality-skipping setters in the recommended workflow, which initializes native state through explicit synchronization.
 
-Unity serializes fields rather than C# properties. A private field marked `[SerializeField]` can appear in the default Inspector, but editing that field does not automatically invoke its matching property setter. Ensure Inspector edits reach the native object as described in [Propagating Inspector changes](#propagation).
+## Code comments and API documentation
+
+Document non-trivial code with comments that explain its purpose, assumptions, and reasoning. In particular, explain coordinate conversions, ownership and native lifetimes, callback ordering, and workarounds where the reason is not apparent from the code. Keep comments accurate as the implementation changes.
+
+Annotate fields exposed in the Inspector with Unity's `[Tooltip( "..." )]` attribute. Describe what the field controls, its units, valid range, and any special values or dependencies that affect how it is used.
+
+Document public properties with `///` XML documentation comments, including a `<summary>`. Explain the value's meaning, units, validation or clamping, and relevant side effects or lifetime constraints. Inspector tooltips and API comments serve different readers; provide both when a setting is exposed through a serialized field and a public property.
 
 ## Native event listeners
 
@@ -147,22 +158,26 @@ Also implement listener activation and deactivation according to the component's
 
 ### Inspectors and reusable drawers
 
-Prefer Unity's default Inspector rendering and reusable drawers for new components. Historically, custom inspectors were implemented through AGXUnity tools bound to components. Use custom inspector code where the default rendering and reusable drawers do not meet the component's needs.
+For new components, use the UI Toolkit Inspector workflow implemented by the camera sensor. Mark the component with `[DoNotGenerateCustomEditor]` to opt out of legacy custom-editor generation. The fallback [ScriptableComponentEditor](Editor/AGXUnityEditor/Editors/ScriptComponentEditor.cs) draws serialized fields using reusable drawers.
+
+Add custom property drawers for nested configuration that needs specialized controls. Only add a component-specific editor when it needs extra UI. Derive it from `AGXUnityEditor.Editors.ScriptableComponentEditor`, call `base.CreateInspectorGUI()`, and add controls to the returned container. Keep it in an `Editor` folder or editor-only assembly and register it with `[CustomEditor]`; use `[CanEditMultipleObjects]` when supported. [CameraSensorEditor](Editor/AGXUnityEditor/Editors/CameraSensorEditor.cs) adds its preview button this way, and [CameraComponentDrawers](Editor/AGXUnityEditor/Editors/CameraComponentDrawers.cs) provides reusable nested controls.
 
 <a id="propagation"></a>
 
 ### Propagating Inspector changes
 
-Whether values are changed through scripts or the Inspector, changes must reach the native representation when it exists. When extending default Inspector rendering, ensure that editing serialized fields triggers the necessary property assignment or synchronization. Initialization synchronization alone does not handle later Inspector edits during simulation.
+Use serialized property binding and `ApplyModifiedProperties()` for custom Inspector controls so Unity records edits and invokes validation. Do not rely on the controls invoking public property setters. The component's inherited `OnValidate()` and `INativeSynchronizer` implementation propagate serialized changes using the deferred workflow described in [Properties and synchronization](#properties-and-synchronization), including changes to nested subcomponents and collections.
 
-Existing components use `AGXUnityEditor.InspectorEditor`, which supports:
+### Legacy inspectors
+
+`AGXUnityEditor.InspectorEditor` and component-bound AGXUnity tools belong to the old Inspector and synchronization system. Maintain them for existing components that use that infrastructure. They support:
 
 - Displaying fields and C# properties.
 - Invoking property getters and setters when values are edited.
 - Invoking methods exposed as Inspector buttons.
 - Handling AGXUnity inspector attributes, including value constraints.
 
-When maintaining an inspector that uses this infrastructure, register it with Unity using `[CustomEditor]` and keep its implementation in an `Editor` folder or editor-only assembly. For example, an existing component can use:
+For example, a legacy inspector can use:
 
 ```csharp
 using UnityEditor;
@@ -174,7 +189,7 @@ public class TestComponentEditor : AGXUnityEditor.InspectorEditor
 }
 ```
 
-Here, `TestComponent` is the component being edited.
+Here, `TestComponent` is the existing component being edited. New components should use `ScriptableComponentEditor` and explicit synchronization as described above.
 
 ### Tools and authoring experience
 
@@ -190,7 +205,7 @@ Use Unity's built-in rendering components where possible. When those do not fit 
 
 ## API changes and serialized data migration
 
-When introducing API changes, add a migration through `PerformMigration()` for affected serialized data. Check `m_serializationVersion` against the version threshold for the change so that older data is converted without reapplying the migration to newer data. Return `true` when a migration was performed and `false` otherwise.
+When changing an existing component's API in a way that affects supported serialized data, add a migration through `PerformMigration()`. A new component does not need migrations for earlier development iterations that have no compatibility requirement. Check `m_serializationVersion` against the version threshold for the change so that older data is converted without reapplying the migration to newer data. Return `true` when a migration was performed and `false` otherwise.
 
 `ScriptComponent` invokes this method during deserialization when the stored version differs from `CurrentSerializationVersion`. Coordinate the threshold with the serialization version and version log in `ScriptComponent`.
 
