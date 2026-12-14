@@ -117,9 +117,9 @@ void writeFinalColor(uint pixelIndex, uint channels, float4 finalColor)
         } else if(OutputType == TYPE_F32) {
             Result[elementIndex] = asuint(finalColor[i]);
         } else if(OutputType == TYPE_F64) {
-            uint upper;
             uint lower;
-            asuint(finalColor[i], upper, lower);
+            uint upper;
+            asuint(double(finalColor[i]), lower, upper);
             Result[elementIndex * 2] = lower;
             Result[elementIndex * 2 + 1] = upper;
         }
@@ -135,7 +135,8 @@ void ColorOutputPass (uint3 id : SV_DispatchThreadID)
 
     uint pixelIdx = (id.y * OutputResolution.x + id.x);
 
-    float2 uv = (float2)id / (float2)OutputResolution;
+    // Sample at output pixel centers so matching resolutions preserve source texels.
+    float2 uv = (float2(id.xy) + 0.5f) / (float2)OutputResolution;
     
     float4 srcColor = float4(Source.SampleLevel(samplerSource, uv, 0).rgb,1.0f);
     float illuminance = colorToIntensityRec709(srcColor.rgb);
