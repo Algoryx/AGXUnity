@@ -3,9 +3,10 @@ using AGXUnityEditor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 #if HAS_URP
-using UnityEngine.Rendering;
+using AGXUnity.Rendering.PostProcessing;
 using UnityEngine.Rendering.Universal;
 #endif
 
@@ -70,6 +71,69 @@ namespace AGXUnityTesting.Editor
     }
 
 #if HAS_URP
+    [TestCase( false )]
+    [TestCase( true )]
+    public void VolumeProfilesAreUniqueToEachSensor( bool duplicateSensor )
+    {
+      var sharedProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+      var sharedDepthOfField = sharedProfile.Add<DepthOfField>();
+      sharedDepthOfField.focusDistance.Override( 42.0f );
+      var volume = m_sensor.GetComponent<Volume>();
+      volume.sharedProfile = sharedProfile;
+      GameObject otherObject = null;
+      try {
+        m_sensor.Lens.FocusDistance = 3.0f;
+        m_sensor.SynchronizeNative();
+        var profile = volume.profile;
+
+        otherObject = duplicateSensor ? Object.Instantiate( m_gameObject ) : new GameObject( "OtherCameraSensor" );
+        var other = duplicateSensor ? otherObject.GetComponent<CameraSensor>() : otherObject.AddComponent<CameraSensor>();
+        var otherVolume = other.GetComponent<Volume>();
+        otherVolume.sharedProfile = sharedProfile;
+        other.Lens.FocusDistance = 7.0f;
+        other.SynchronizeNative();
+        m_sensor.SynchronizeNative();
+
+        Assert.That( volume.profile, Is.SameAs( profile ) );
+        Assert.That( profile, Is.Not.SameAs( sharedProfile ) );
+        Assert.That( otherVolume.profile, Is.Not.SameAs( profile ) );
+        Assert.That( otherVolume.profile, Is.Not.SameAs( sharedProfile ) );
+        Assert.That( profile.TryGet( out DepthOfField depthOfField ), Is.True );
+        Assert.That( otherVolume.profile.TryGet( out DepthOfField otherDepthOfField ), Is.True );
+        Assert.That( depthOfField, Is.Not.SameAs( sharedDepthOfField ) );
+        Assert.That( otherDepthOfField, Is.Not.SameAs( depthOfField ) );
+        Assert.That( depthOfField.focusDistance.value, Is.EqualTo( 3.0f ) );
+        Assert.That( otherDepthOfField.focusDistance.value, Is.EqualTo( 7.0f ) );
+        Assert.That( sharedDepthOfField.focusDistance.value, Is.EqualTo( 42.0f ) );
+        Assert.That( sharedProfile.Has<AGXLensDistortion>(), Is.False );
+      }
+      finally {
+        Object.DestroyImmediate( otherObject );
+        volume.sharedProfile = null;
+        Object.DestroyImmediate( sharedDepthOfField );
+        Object.DestroyImmediate( sharedProfile );
+      }
+    }
+
+    [Test]
+    public void SensorCreatesAndReleasesItsVolumeProfile()
+    {
+      m_sensor.SynchronizeNative();
+      var volume = m_sensor.GetComponent<Volume>();
+      Assert.That( volume.HasInstantiatedProfile(), Is.True );
+      Assert.That( volume.sharedProfile, Is.Null );
+      var profile = volume.profile;
+      Assert.That( profile.TryGet( out DepthOfField depthOfField ), Is.True );
+      Assert.That( profile.TryGet( out AGXLensDistortion distortion ), Is.True );
+
+      Object.DestroyImmediate( m_sensor );
+
+      Assert.That( volume.HasInstantiatedProfile(), Is.False );
+      Assert.That( profile == null, Is.True );
+      Assert.That( depthOfField == null, Is.True );
+      Assert.That( distortion == null, Is.True );
+    }
+
     [TestCase( 1, 1, 1.0f, false )]
     [TestCase( 1, 128, 1.0f, false )]
     [TestCase( 128, 1, 1.0f, false )]
@@ -82,9 +146,7 @@ namespace AGXUnityTesting.Editor
         Assert.Ignore( "This test requires the Universal Render Pipeline." );
 
       float originalRenderScale = pipeline.renderScale;
-      var profile = ScriptableObject.CreateInstance<VolumeProfile>();
       var volume = m_sensor.GetComponent<Volume>();
-      volume.sharedProfile = profile;
       volume.isGlobal = true;
       m_sensor.CameraComponent.GetUniversalAdditionalCameraData().renderPostProcessing = true;
       try {
@@ -94,7 +156,7 @@ namespace AGXUnityTesting.Editor
         m_sensor.SynchronizeNative();
 
         Assert.That( m_sensor.Photodetector.Resolution, Is.EqualTo( resolution ) );
-        Assert.That( profile.TryGet( out DepthOfField depthOfField ), Is.True );
+        Assert.That( volume.profile.TryGet( out DepthOfField depthOfField ), Is.True );
         Assert.That( depthOfField.mode.value,
                      Is.EqualTo( supportsBokeh ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Off ) );
         Assert.DoesNotThrow( m_sensor.CameraComponent.Render );
@@ -106,8 +168,6 @@ namespace AGXUnityTesting.Editor
       }
       finally {
         pipeline.renderScale = originalRenderScale;
-        volume.sharedProfile = null;
-        Object.DestroyImmediate( profile );
       }
     }
 #endif

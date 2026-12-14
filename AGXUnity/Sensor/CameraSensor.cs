@@ -237,6 +237,8 @@ namespace AGXUnity.Sensor
   }
 
   [DisallowMultipleComponent]
+  [AddComponentMenu( "AGXUnity/Sensors/Camera Sensor" )]
+  [HelpURL( "https://us.download.algoryx.se/AGXUnity/documentation/current/editor_interface.html" )]
   [DoNotGenerateCustomEditor]
   [RequireComponent( typeof( Camera ) )]
   [RequireComponent( typeof( Volume ) )]
@@ -280,6 +282,9 @@ namespace AGXUnity.Sensor
 
     [NonSerialized]
     private List<ColorOutput> m_configuredOutputs = new List<ColorOutput>();
+
+    [NonSerialized]
+    private VolumeProfile m_volumeProfile = null;
 
     public agxSensor.Camera Native { get; private set; }
     public agxSensor.CameraLens NativeLens => Lens.Native;
@@ -487,9 +492,26 @@ namespace AGXUnity.Sensor
 
     private void SynchronizeVolume()
     {
-      var profile = GetComponent<Volume>()?.sharedProfile;
-      if ( profile == null )
+      var volume = GetComponent<Volume>();
+      if ( volume == null )
         return;
+
+      if ( m_volumeProfile == null ) {
+        m_volumeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
+        m_volumeProfile.name = name + "_VolumeProfile";
+        m_volumeProfile.hideFlags = HideFlags.DontSave;
+        // Preserve existing overrides without modifying or sharing their instances.
+        if ( volume.sharedProfile != null ) {
+          foreach ( var component in volume.sharedProfile.components ) {
+            var copy = Instantiate( component );
+            copy.hideFlags |= HideFlags.DontSave;
+            m_volumeProfile.components.Add( copy );
+          }
+        }
+      }
+
+      volume.profile = m_volumeProfile;
+      var profile = m_volumeProfile;
 #if HAS_URP
       if ( !profile.TryGet( out DepthOfField depthOfField ) )
         depthOfField = profile.Add<DepthOfField>();
@@ -520,6 +542,22 @@ namespace AGXUnity.Sensor
         distortion.type.Override( LensDistortionModel.None );
       }
 #endif
+    }
+
+    private void ReleaseVolumeProfile()
+    {
+      if ( m_volumeProfile == null )
+        return;
+
+      var volume = GetComponent<Volume>();
+      if ( volume != null && volume.HasInstantiatedProfile() && volume.profile == m_volumeProfile )
+        volume.profile = null;
+
+      foreach ( var component in m_volumeProfile.components )
+        CoreUtils.Destroy( component );
+      m_volumeProfile.components.Clear();
+      CoreUtils.Destroy( m_volumeProfile );
+      m_volumeProfile = null;
     }
 
     public override void EditorUpdate()
@@ -604,6 +642,7 @@ namespace AGXUnity.Sensor
       Photodetector.Disconnect();
 
       ReleaseRenderTexture();
+      ReleaseVolumeProfile();
 
       CameraBackend.Instance.UnmapCamera( Native );
       Native?.Dispose();
