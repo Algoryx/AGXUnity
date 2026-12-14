@@ -4,6 +4,7 @@ using NUnit.Framework;
 using System.Reflection;
 using UnityEngine;
 using ChannelType = agxSensor.CameraColorOutput.ChannelType;
+using DepthChannelType = agxSensor.CameraDepthOutput.ChannelType;
 
 namespace AGXUnityTesting.Editor
 {
@@ -138,6 +139,73 @@ namespace AGXUnityTesting.Editor
       Assert.That( output.LatestFrame.IsValid, Is.True );
       Assert.That( output.LatestFrame.TimeStamp, Is.EqualTo( previous.TimeStamp ) );
       Assert.That( output.LatestFrame.Data.Equals( previous.Data ), Is.True );
+    }
+
+    [TestCase( DepthChannelType.U8 )]
+    [TestCase( DepthChannelType.I8 )]
+    [TestCase( DepthChannelType.U16 )]
+    [TestCase( DepthChannelType.I16 )]
+    [TestCase( DepthChannelType.U32 )]
+    [TestCase( DepthChannelType.I32 )]
+    [TestCase( DepthChannelType.U64 )]
+    [TestCase( DepthChannelType.I64 )]
+    [TestCase( DepthChannelType.F32 )]
+    [TestCase( DepthChannelType.F64 )]
+    public void DepthFormatsUseCapturedUnitsAndACommonRangeInMeters( DepthChannelType type )
+    {
+      uint[] words = type switch {
+        DepthChannelType.U8 or DepthChannelType.I8 => new uint[] { 0x08040200 },
+        DepthChannelType.U16 or DepthChannelType.I16 => new uint[] { 0x00020000, 0x00080004 },
+        DepthChannelType.U32 or DepthChannelType.I32 => new uint[] { 0, 2, 4, 8 },
+        DepthChannelType.U64 or DepthChannelType.I64 => new uint[] { 0, 0, 2, 0, 4, 0, 8, 0 },
+        DepthChannelType.F32 => new uint[] { 0, 0x40000000, 0x40800000, 0x41000000 },
+        _ => new uint[] { 0, 0, 0, 0x40000000, 0, 0x40100000, 0, 0x40200000 }
+      };
+      var frame = new DepthOutput.CapturedFrame( words, new Vector2Int( 4, 1 ), 1, type, 1.0, 0.5f );
+      var pixels = new Color32[ 4 ];
+      var originalBuffer = pixels;
+      Assert.That( CameraOutputPreview.TryConvert( frame, 4.0f, ref pixels, out var error ), Is.True, error );
+      Assert.That( pixels, Is.SameAs( originalBuffer ) );
+      Assert.That( pixels, Is.EqualTo( new[] { new Color32( 0, 0, 0, 255 ), new Color32( 191, 191, 191, 255 ),
+                                             new Color32( 128, 128, 128, 255 ), new Color32( 0, 0, 0, 255 ) } ) );
+    }
+
+    [TestCase( DepthChannelType.F32 )]
+    [TestCase( DepthChannelType.F64 )]
+    public void InvalidAndMissingDepthReadingsAreBlack( DepthChannelType type )
+    {
+      var words = type == DepthChannelType.F32 ?
+        new uint[] { 0x7fc00000, 0x7f800000, 0xff800000, 0xbf800000, 0, 0x3f800000 } :
+        new uint[] { 0, 0x7ff80000, 0, 0x7ff00000, 0, 0xfff00000, 0, 0xbff00000, 0, 0, 0, 0x3ff00000 };
+      var frame = new DepthOutput.CapturedFrame( words, new Vector2Int( 6, 1 ), 1, type, 1.0 );
+      Color32[] pixels = null;
+      Assert.That( CameraOutputPreview.TryConvert( frame, 4.0f, ref pixels, out var error ), Is.True, error );
+      for ( int i = 0; i < 5; ++i )
+        Assert.That( pixels[ i ], Is.EqualTo( new Color32( 0, 0, 0, 255 ) ) );
+      Assert.That( pixels[ 5 ], Is.EqualTo( new Color32( 191, 191, 191, 255 ) ) );
+    }
+
+    [TestCase( 0.0f )]
+    [TestCase( -1.0f )]
+    [TestCase( float.NaN )]
+    [TestCase( float.PositiveInfinity )]
+    public void InvalidDepthPreviewRangesAreRejected( float range )
+    {
+      var frame = new DepthOutput.CapturedFrame( new uint[] { 1 }, Vector2Int.one, 1, DepthChannelType.U32, 1.0 );
+      Color32[] pixels = null;
+      Assert.That( CameraOutputPreview.TryConvert( frame, range, ref pixels, out var error ), Is.False );
+      Assert.That( error, Is.Not.Empty );
+      Assert.That( pixels, Is.Null );
+    }
+
+    [Test]
+    public void IncompleteDepthFramesAreRejected()
+    {
+      var frame = new DepthOutput.CapturedFrame( new uint[] { 1 }, new Vector2Int( 2, 1 ), 1, DepthChannelType.F64, 1.0 );
+      Color32[] pixels = null;
+      Assert.That( CameraOutputPreview.TryConvert( frame, 10.0f, ref pixels, out var error ), Is.False );
+      Assert.That( error, Is.Not.Empty );
+      Assert.That( pixels, Is.Null );
     }
 
     private static ColorOutput CreateOutputWithFrame()

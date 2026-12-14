@@ -1,4 +1,5 @@
 using AGXUnity.Util;
+using AGXUnity.Utils;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -234,6 +235,84 @@ namespace AGXUnity.Sensor
       set => PropertyUtil.Assign( ref m_resolution, value, this );
     }
 
+    [SerializeField]
+    private bool m_autoExposure = true;
+    public bool AutoExposure
+    {
+      get => m_autoExposure;
+      set => PropertyUtil.Assign( ref m_autoExposure, value, this );
+    }
+
+    [SerializeField]
+    [DynamicallyShowInInspector( nameof( AutoExposure ) )]
+    [Min( 0.0f )]
+    private float m_dynamicRange = 11.3f;
+    public float DynamicRange
+    {
+      get => m_dynamicRange;
+      set => PropertyUtil.Assign( ref m_dynamicRange, Mathf.Max( 0, value ), this );
+    }
+
+    [SerializeField]
+    [DynamicallyShowInInspector( nameof( AutoExposure ), invert: true )]
+    [Tooltip( "Manual exposure compensation in stops." )]
+    private float m_exposureCompensation;
+    public float ExposureCompensation
+    {
+      get => m_exposureCompensation;
+      set => PropertyUtil.Assign( ref m_exposureCompensation, value, this );
+    }
+
+    [NonSerialized] private ComputeBuffer m_exposureMeter;
+    [NonSerialized] private bool m_meterPending;
+    [NonSerialized] private int m_meterGeneration;
+    [NonSerialized] private float m_autoExposureEV;
+    [NonSerialized] private bool m_previousAutoExposure = true;
+    private static ComputeShader s_exposureMeter;
+
+    internal void SetExposure( bool automatic, float value )
+    {
+      m_autoExposure = automatic;
+      if ( automatic )
+        m_dynamicRange = Mathf.Max( 0, value );
+      else
+        m_exposureCompensation = value;
+      SynchronizeNative();
+    }
+
+    internal float GetExposureEV( CameraLens lens )
+    {
+      float ev100 = Mathf.Log( Mathf.Max( 1e-12f, lens.FStop * lens.FStop * 100 ) /
+                                Mathf.Max( 1e-12f, ShutterSpeed * ISO ), 2 );
+      return Mathf.Clamp( AutoExposure ? Mathf.Min( m_autoExposureEV, DynamicRange - ev100 ) :
+                                         ExposureCompensation - ev100, -32, 32 );
+    }
+
+    internal void MeterExposure( RenderTexture source, CameraLens lens )
+    {
+      if ( !AutoExposure || m_meterPending || source == null || !source.IsCreated() ||
+           !SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback )
+        return;
+      s_exposureMeter ??= Resources.Load<ComputeShader>( "Shaders/Compute/CameraExposureMeter" );
+      m_exposureMeter ??= new ComputeBuffer( 1, sizeof( float ) );
+      int generation = m_meterGeneration;
+      float exposureEV = GetExposureEV( lens );
+      s_exposureMeter.SetTexture( 0, "Source", source );
+      s_exposureMeter.SetBuffer( 0, "Result", m_exposureMeter );
+      s_exposureMeter.Dispatch( 0, 1, 1, 1 );
+      m_meterPending = true;
+      AsyncGPUReadback.Request( m_exposureMeter, request => {
+        if ( generation != m_meterGeneration )
+          return;
+        m_meterPending = false;
+        if ( request.hasError || !AutoExposure )
+          return;
+        float mean = request.GetData<float>()[ 0 ];
+        if ( float.IsFinite( mean ) )
+          m_autoExposureEV = Mathf.Clamp( exposureEV + Mathf.Log( 0.5f / Mathf.Max( mean, 1e-8f ), 2 ), -32, 32 );
+      } );
+    }
+
     protected override agxSensor.CameraPhotodetector InitializeNative()
     {
       return new agxSensor.CameraCMOSSensor();
@@ -246,6 +325,13 @@ namespace AGXUnity.Sensor
       m_shutterSpeed = Mathf.Max( 0.0f, m_shutterSpeed );
       m_resolution = new Vector2Int( Mathf.Max( 1, m_resolution.x ),
                                      Mathf.Max( 1, m_resolution.y ) );
+      m_dynamicRange = Mathf.Max( 0, m_dynamicRange );
+      if ( m_previousAutoExposure != AutoExposure ) {
+        ++m_meterGeneration;
+        m_meterPending = false;
+        m_autoExposureEV = 0;
+        m_previousAutoExposure = AutoExposure;
+      }
 
       Parent?.EnsureRenderTexture();
 
@@ -261,7 +347,19 @@ namespace AGXUnity.Sensor
         cmos.setISO( ISO );
         cmos.setResolution( new agx.Vec2i( Resolution.x, Resolution.y ) );
         cmos.setShutterSpeed( ShutterSpeed );
+        if ( AutoExposure )
+          cmos.setAutoExposure( DynamicRange );
+        else
+          cmos.setManualExposureCompensation( ExposureCompensation );
       }
+    }
+
+    protected override void DisposeNative()
+    {
+      ++m_meterGeneration;
+      m_meterPending = false;
+      m_exposureMeter?.Release();
+      m_exposureMeter = null;
     }
   }
 
@@ -299,9 +397,12 @@ namespace AGXUnity.Sensor
     [SerializeField]
     private SubcomponentList<ColorOutput, CameraSensor> m_outputs = new();
 
+    [SerializeField]
+    private SubcomponentList<DepthOutput, CameraSensor> m_depthOutputs = new();
+
     [Header( "Synchronization" )]
     [SerializeField]
-    [Tooltip( "Pull physical camera changes made on Unity's Camera component into this sensor." )]
+    [Tooltip( "Pull Unity camera pose and physical camera changes into the native sensor." )]
     public bool SynchronizeUnityChanges = true;
 
     [NonSerialized]
@@ -312,6 +413,9 @@ namespace AGXUnity.Sensor
 
     [NonSerialized]
     private List<ColorOutput> m_configuredOutputs = new List<ColorOutput>();
+
+    [NonSerialized]
+    private List<DepthOutput> m_configuredDepthOutputs = new List<DepthOutput>();
 
     [NonSerialized]
     private VolumeProfile m_volumeProfile = null;
@@ -340,11 +444,13 @@ namespace AGXUnity.Sensor
     public SubcomponentList<Illuminator, CameraSensor> Illuminators => m_illuminators;
 
     public SubcomponentList<ColorOutput, CameraSensor> Outputs => m_outputs;
+    public SubcomponentList<DepthOutput, CameraSensor> DepthOutputs => m_depthOutputs;
 
     public CameraSensor()
     {
       m_illuminators.OnChange += SynchronizeNative;
       m_outputs.OnChange += SynchronizeNative;
+      m_depthOutputs.OnChange += SynchronizeNative;
     }
 
     protected override void OnEnable()
@@ -353,6 +459,7 @@ namespace AGXUnity.Sensor
 #if HAS_URP
       m_renderCamera = CameraComponent;
       RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+      RenderPipelineManager.endCameraRendering += OnEndCameraRendering;
 #endif
     }
 
@@ -360,6 +467,7 @@ namespace AGXUnity.Sensor
     {
 #if HAS_URP
       RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+      RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
       ReleaseVolumeStack();
       m_renderCamera = null;
 #endif
@@ -380,6 +488,7 @@ namespace AGXUnity.Sensor
         EnsureRenderTexture();
         ReconcileIlluminators();
         ReconcileOutputs();
+        ReconcileDepthOutputs();
         SynchronizeIlluminatorVisuals();
         SynchronizeVolumeProfile();
       }
@@ -458,6 +567,7 @@ namespace AGXUnity.Sensor
           if ( !illuminator.InitializeOrSynchronize( this ) )
             continue;
           nativeIlluminators.Add( new agxSensor.ICameraActiveIlluminationRef( illuminator.Native ) );
+          illuminator.EnsureNativeProxy();
         }
       }
       else {
@@ -512,6 +622,75 @@ namespace AGXUnity.Sensor
         if ( !ReferenceEquals( lhs[ i ], rhs[ i ] ) )
           return false;
       return true;
+    }
+
+    private void ReconcileDepthOutputs()
+    {
+      var current = m_depthOutputs.GetAttachedItems( this, "depth output", this );
+      bool rebuildHandlerOrder = !SameOrder( m_configuredDepthOutputs, current );
+      foreach ( var previous in m_configuredDepthOutputs )
+        if ( !current.Contains( previous ) || !previous.NativeMatchesConfiguration )
+          previous.Disconnect();
+      if ( Native != null ) {
+        foreach ( var output in current )
+          rebuildHandlerOrder |= output.Native == null;
+        if ( rebuildHandlerOrder )
+          foreach ( var output in current )
+            if ( output.Native != null )
+              Native.getOutputHandler().removeChild( output.Native );
+        foreach ( var output in current ) {
+          if ( output.InitializeOrSynchronize( this ) && rebuildHandlerOrder )
+            Native.getOutputHandler().add( output.Native );
+        }
+      }
+      else
+        foreach ( var output in current )
+          output.SynchronizeConfiguration();
+      m_configuredDepthOutputs = current;
+    }
+
+    internal void ConfigureDistortion( ComputeShader shader, int kernel )
+    {
+      int model = 0;
+      var radial = Vector3.zero;
+      var tangential = Vector2.zero;
+      var fisheye = Vector4.zero;
+      var sphere = Vector2.zero;
+      var domain = Vector4.zero;
+      Texture map = null;
+      switch ( Lens.LensDistortion ) {
+        case LensDistortionBrownConrady brownConrady:
+          model = (int)LensDistortionModel.BrownConrady;
+          radial = brownConrady.RadialCoefficients;
+          tangential = brownConrady.TangentialCoefficients;
+          break;
+        case LensDistortionKannalaBrandt kannalaBrandt:
+          model = (int)LensDistortionModel.KannalaBrandt;
+          fisheye = kannalaBrandt.Coefficients;
+          break;
+        case LensDistortionUsenkoDemmel usenkoDemmel:
+          model = (int)LensDistortionModel.UsenkoDemmel;
+          sphere = new Vector2( usenkoDemmel.Xi, usenkoDemmel.Alpha );
+          break;
+        case LensDistortionLookupTable lookupTable:
+          model = (int)LensDistortionModel.LookupTable;
+          map = lookupTable.RayEnterDirections;
+          domain = new Vector4( lookupTable.ImagePositionDomainMin.x, lookupTable.ImagePositionDomainMin.y,
+                                lookupTable.ImagePositionDomainMax.x, lookupTable.ImagePositionDomainMax.y );
+          break;
+      }
+      var projection = CameraComponent.projectionMatrix;
+      shader.SetFloat( "_AGXDistortionModel", model );
+      shader.SetVector( "RadialCoefficients", radial );
+      shader.SetVector( "TangentialCoefficients", tangential );
+      shader.SetVector( "_AGXFisheyeCoefficients", fisheye );
+      shader.SetVector( "_AGXDoubleSphereCoefficients", sphere );
+      shader.SetVector( "_AGXImagePlane", new Vector4( 2 / projection.m00, 2 / projection.m11,
+                                                      ( projection.m02 - 1 ) / projection.m00,
+                                                      ( projection.m12 - 1 ) / projection.m11 ) );
+      shader.SetVector( "_AGXImagePositionDomain", domain );
+      shader.SetFloat( "_AGXHasRayEnterDirections", map != null ? 1 : 0 );
+      shader.SetTexture( kernel, "_AGXRayEnterDirections", map != null ? map : Texture2D.blackTexture );
     }
 
     private void SynchronizeIlluminatorVisuals()
@@ -578,6 +757,11 @@ namespace AGXUnity.Sensor
       depthOfField.focalLength.Override( Lens.FocalLength * 1000.0f );
       depthOfField.aperture.Override( Lens.FStop );
 
+      if ( !profile.TryGet( out ColorAdjustments exposure ) )
+        exposure = profile.Add<ColorAdjustments>();
+      exposure.postExposure.Override( Photodetector.GetExposureEV( Lens ) );
+      camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+
       if ( !profile.TryGet( out AGXLensDistortion distortion ) )
         distortion = profile.Add<AGXLensDistortion>();
       distortion.active = true;
@@ -620,6 +804,12 @@ namespace AGXUnity.Sensor
       // camera's update mode. Sensor previews currently render in play mode.
       if ( camera == m_renderCamera && Application.isPlaying )
         PrepareVolumeStack();
+    }
+
+    private void OnEndCameraRendering( ScriptableRenderContext context, Camera camera )
+    {
+      if ( camera == m_renderCamera && Application.isPlaying && camera.targetTexture == Output )
+        Photodetector.MeterExposure( Output, Lens );
     }
 
     private void PrepareVolumeStack()
@@ -702,6 +892,8 @@ namespace AGXUnity.Sensor
     {
       foreach ( var output in m_configuredOutputs )
         output.PerformQueuedCapture();
+      foreach ( var output in m_configuredDepthOutputs )
+        output.PerformQueuedCapture();
 
       Lens.Update();
 
@@ -711,13 +903,35 @@ namespace AGXUnity.Sensor
 
     private void PreStep()
     {
-      if ( SynchronizeUnityChanges )
+      if ( SynchronizeUnityChanges ) {
         SynchronizeCameraFromUnity();
+        SynchronizeNativePose();
+      }
+    }
+
+    private void SynchronizeNativePose()
+    {
+      if ( Native == null )
+        return;
+      var pose = Matrix4x4.TRS( transform.position, transform.rotation, Vector3.one );
+      Native.getFrame().setMatrix( ( pose * CameraBackend.CameraAxes ).ToAffine4x4() );
     }
 
     private void PostStep()
     {
+      if ( Native == null )
+        return;
+      // Native graphics callbacks can precede Unity's rigid-body transform updates.
+      // Reconcile world poses after the hierarchy has reached the completed step.
+      if ( SynchronizeUnityChanges )
+        SynchronizeNativePose();
+      else
+        CameraBackend.SetPose( transform, Native.getFrame().getMatrix() );
+      foreach ( var illuminator in m_configuredIlluminators )
+        illuminator.SynchronizePose();
       foreach ( var output in m_configuredOutputs )
+        output.Update();
+      foreach ( var output in m_configuredDepthOutputs )
         output.Update();
     }
 
@@ -734,6 +948,7 @@ namespace AGXUnity.Sensor
                                              new agxSensor.ICameraActiveIlluminationRefVector() );
       Native = new agxSensor.Camera( new agx.Frame(), model, CameraBackend.Instance.createBackend() );
       CameraBackend.Instance.MapCamera( Native, this );
+      SynchronizeNativePose();
       SensorEnvironment.Instance.GetInitialized<SensorEnvironment>().Native.add( Native );
 
       SynchronizeNative();
@@ -747,10 +962,12 @@ namespace AGXUnity.Sensor
     {
 #if HAS_URP
       RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+      RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
       ReleaseVolumeStack();
 #endif
       m_illuminators.OnChange -= SynchronizeNative;
       m_outputs.OnChange -= SynchronizeNative;
+      m_depthOutputs.OnChange -= SynchronizeNative;
       if ( Simulation.HasInstance ) {
         Simulation.Instance.StepCallbacks.PreStepForward -= PreStep;
         Simulation.Instance.StepCallbacks.PostStepForward -= PostStep;
@@ -762,6 +979,9 @@ namespace AGXUnity.Sensor
       foreach ( var output in m_configuredOutputs )
         output.Disconnect();
       m_configuredOutputs.Clear();
+      foreach ( var output in m_configuredDepthOutputs )
+        output.Disconnect();
+      m_configuredDepthOutputs.Clear();
 
       Native?.getModel().getIlluminators().Clear();
       foreach ( var illuminator in m_configuredIlluminators )

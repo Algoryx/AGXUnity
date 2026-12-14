@@ -1,0 +1,82 @@
+#pragma kernel DepthOutputPass
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Texture.hlsl"
+#include "../Shader Graph/CameraSensorCustom.cginc"
+
+Texture2D<float4> Source;
+Texture2D<float> DepthTexture;
+SamplerState sampler_point_clamp;
+RWBuffer<uint> Result;
+uint2 OutputResolution;
+uint OutputType;
+float2 IlluminanceCutoff;
+float DepthUnit;
+float4 ZBufferParams;
+float4 ClippingPlanes;
+float3 RadialCoefficients;
+float2 TangentialCoefficients;
+
+void writeDepth(uint pixel, float depth)
+{
+    if ((asuint(depth) & 0x7f800000u) == 0x7f800000u || depth < 0)
+        depth = 0;
+    if (OutputType == 1 || OutputType == 2 || OutputType == 4 || OutputType == 5) {
+        uint bits = OutputType <= 2 ? 8 : 16;
+        uint mask = bits == 8 ? 0xffu : 0xffffu;
+        uint maximum = OutputType == 1 || OutputType == 4 ? mask >> 1 : mask;
+        uint value = depth > (float)maximum ? 0u : (uint)depth;
+        uint index = pixel / (32 / bits);
+        uint shift = (pixel % (32 / bits)) * bits;
+        InterlockedAnd(Result[index], ~(mask << shift));
+        InterlockedOr(Result[index], value << shift);
+    }
+    else if (OutputType == 7 || OutputType == 8) {
+        float maximum = OutputType == 7 ? 2147483520.0 : 4294967040.0;
+        Result[pixel] = depth > maximum ? 0u : (uint)depth;
+    }
+    else if (OutputType == 9)
+        Result[pixel] = asuint(depth);
+    else if (OutputType == 12) {
+        uint lower, upper;
+        asuint(double(depth), lower, upper);
+        Result[pixel * 2] = lower;
+        Result[pixel * 2 + 1] = upper;
+    }
+    else {
+        double value = double(depth);
+        double maximum = OutputType == 10 ? 9223372036854775807.0 : 18446744073709551615.0;
+        if (value >= maximum)
+            value = 0;
+        uint upper = (uint)(value / 4294967296.0);
+        uint lower = (uint)(value - double(upper) * 4294967296.0);
+        Result[pixel * 2] = lower;
+        Result[pixel * 2 + 1] = upper;
+    }
+}
+
+[numthreads(8, 8, 1)]
+void DepthOutputPass(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= OutputResolution))
+        return;
+    uint pixel = id.y * OutputResolution.x + id.x;
+    float2 uv = (float2(id.xy) + 0.5) / OutputResolution;
+    float2 sampleUV;
+    float valid;
+    undistortedPointLensDistortion_float(uv, RadialCoefficients.x, RadialCoefficients.y, RadialCoefficients.z,
+                                         TangentialCoefficients.x, TangentialCoefficients.y, sampleUV, valid);
+    float luma = dot(Source.SampleLevel(sampler_point_clamp, uv, 0).rgb, float3(0.2126, 0.7152, 0.0722));
+    if (valid == 0 || any(sampleUV < 0) || any(sampleUV > 1) || luma <= IlluminanceCutoff.x || luma >= IlluminanceCutoff.y) {
+        writeDepth(pixel, 0);
+        return;
+    }
+    float raw = DepthTexture.SampleLevel(sampler_point_clamp, sampleUV, 0);
+    if (ClippingPlanes.w > 0 ? raw <= 0 : raw >= 1) {
+        writeDepth(pixel, 0);
+        return;
+    }
+    float depth = ClippingPlanes.z > 0 ? lerp(ClippingPlanes.x, ClippingPlanes.y, ClippingPlanes.w > 0 ? 1 - raw : raw) :
+                                        rcp(ZBufferParams.z * raw + ZBufferParams.w);
+    writeDepth(pixel, depth / DepthUnit);
+}

@@ -1,5 +1,8 @@
 using agxSensor;
+using AGXUnity.Utils;
+using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace AGXUnity.Sensor
@@ -7,8 +10,56 @@ namespace AGXUnity.Sensor
   internal sealed class CameraBackend : UnityCameraBackendImplementation
   {
     private Dictionary<agxSensor.Camera, CameraSensor> m_cameraMap = new Dictionary<agxSensor.Camera, CameraSensor>();
-    private Dictionary<agxSensor.ICameraActiveIllumination, Illuminator> m_lightMap = new Dictionary<agxSensor.ICameraActiveIllumination, Illuminator>();
+    private Dictionary<IntPtr, Illuminator> m_lightMap = new Dictionary<IntPtr, Illuminator>();
     private Dictionary<agxSensor.CameraColorOutput, ColorOutput> m_colorOutputMap = new Dictionary<agxSensor.CameraColorOutput, ColorOutput>();
+    private Dictionary<agxSensor.CameraDepthOutput, DepthOutput> m_depthOutputMap = new Dictionary<agxSensor.CameraDepthOutput, DepthOutput>();
+
+    // AGX cameras look along +X, with +Z up; Unity cameras look along +Z, with +Y up.
+    internal static readonly UnityEngine.Matrix4x4 CameraAxes = new UnityEngine.Matrix4x4(
+      new Vector4( 0, 0, -1, 0 ), new Vector4( -1, 0, 0, 0 ),
+      new Vector4( 0, 1, 0, 0 ), new Vector4( 0, 0, 0, 1 ) );
+    private static readonly UnityEngine.Matrix4x4 Handedness = UnityEngine.Matrix4x4.Scale( new Vector3( -1, 1, 1 ) );
+
+    private static UnityEngine.Matrix4x4 ReadMatrix( agxSensor.Matrix4x4 matrix )
+    {
+      var values = new double[ 16 ];
+      Marshal.Copy( agxSensor.Matrix4x4.getCPtr( matrix ).Handle, values, 0, values.Length );
+      var result = new UnityEngine.Matrix4x4();
+      for ( int row = 0; row < 4; ++row )
+        for ( int column = 0; column < 4; ++column )
+          result[ row, column ] = (float)values[ column * 4 + row ];
+      return result;
+    }
+
+    internal static agxSensor.Matrix4x4 ToNativeMatrix( UnityEngine.Matrix4x4 matrix )
+    {
+      var values = new double[ 16 ];
+      for ( int row = 0; row < 4; ++row )
+        for ( int column = 0; column < 4; ++column )
+          values[ column * 4 + row ] = matrix[ row, column ];
+      var result = new agxSensor.Matrix4x4();
+      Marshal.Copy( values, 0, agxSensor.Matrix4x4.getCPtr( result ).Handle, values.Length );
+      return result;
+    }
+
+    private static void SetPose( Transform target, UnityEngine.Matrix4x4 nativeWorld )
+    {
+      var world = Handedness * nativeWorld * Handedness * CameraAxes.inverse;
+      target.SetPositionAndRotation( world.GetTranslate(), world.GetRotation() );
+    }
+
+    internal static void SetPose( Transform target, agx.AffineMatrix4x4 nativeWorld )
+    {
+      var world = nativeWorld.ToMatrix4x4() * CameraAxes.inverse;
+      target.SetPositionAndRotation( world.GetTranslate(), world.GetRotation() );
+    }
+
+    private static Color ReadColor( agxSensor.SWIGTYPE_p_double color )
+    {
+      var values = new double[ 3 ];
+      Marshal.Copy( agxSensor.SWIGTYPE_p_double.getCPtr( color ).Handle, values, 0, values.Length );
+      return new Color( (float)values[ 0 ], (float)values[ 1 ], (float)values[ 2 ] );
+    }
 
     public void MapCamera( agxSensor.Camera agxCamera, CameraSensor unityCamera )
     {
@@ -27,14 +78,21 @@ namespace AGXUnity.Sensor
 
     public void MapLight( agxSensor.ICameraActiveIllumination agxLight, Illuminator illuminator )
     {
-      if ( !m_lightMap.ContainsKey( agxLight ) )
-        m_lightMap.Add( agxLight, illuminator );
+      m_lightMap[ ISystemNodeProxy.getCPtr( agxLight ).Handle ] = illuminator;
     }
 
     public void UnmapLight( agxSensor.ICameraActiveIllumination agxLight )
     {
       if ( agxLight != null )
-        m_lightMap.Remove( agxLight );
+        m_lightMap.Remove( ISystemNodeProxy.getCPtr( agxLight ).Handle );
+    }
+
+    public void MapDepthOutput( agxSensor.CameraDepthOutput agxOutput, DepthOutput output ) => m_depthOutputMap[ agxOutput ] = output;
+
+    public void UnmapDepthOutput( agxSensor.CameraDepthOutput agxOutput )
+    {
+      if ( agxOutput != null )
+        m_depthOutputMap.Remove( agxOutput );
     }
 
     public void MapColorOutput( agxSensor.CameraColorOutput agxOutput, ColorOutput output )
@@ -61,7 +119,12 @@ namespace AGXUnity.Sensor
 
     public Illuminator GetMappedLight( agxSensor.ICameraActiveIllumination agxLight )
     {
-      if ( !m_lightMap.TryGetValue( agxLight, out Illuminator illuminator ) ) {
+      return GetMappedLight( (ISystemNodeProxy)agxLight );
+    }
+
+    private Illuminator GetMappedLight( ISystemNodeProxy implementation )
+    {
+      if ( implementation == null || !m_lightMap.TryGetValue( ISystemNodeProxy.getCPtr( implementation ).Handle, out Illuminator illuminator ) ) {
         Debug.LogWarning( "Unity camera backend got an agxSensor light that has not been registered." );
         return null;
       }
@@ -103,15 +166,26 @@ namespace AGXUnity.Sensor
 
     protected override void synchronizeGraphics( agxSensor.Camera camera, agxSensor.Matrix4x4 viewMatrix )
     {
-      //  const osg::Matrixd agxToGL {0.0, 0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
-      //  if (auto neoCamera = getOrCreateBackendCameraFor(camera)) {
-      //    const auto& agxMatrix = *reinterpret_cast<osg::Matrixd*>(viewMatrix);
-      //    neoCamera->setViewMatrix(agxMatrix * agxToGL);
-      //  }
+      var unityCamera = GetMappedCamera( camera );
+      if ( unityCamera != null ) {
+        SetPose( unityCamera.transform, ReadMatrix( viewMatrix ).inverse );
+        unityCamera.CameraComponent.ResetWorldToCameraMatrix();
+      }
     }
 
     protected override void cleanup( agxSensor.Camera camera )
     {
+      if ( m_cameraMap.TryGetValue( camera, out var owner ) ) {
+        foreach ( var entry in new List<KeyValuePair<IntPtr, Illuminator>>( m_lightMap ) )
+          if ( ReferenceEquals( entry.Value.Parent, owner ) )
+            m_lightMap.Remove( entry.Key );
+        foreach ( var entry in new List<KeyValuePair<CameraColorOutput, ColorOutput>>( m_colorOutputMap ) )
+          if ( ReferenceEquals( entry.Value.Parent, owner ) )
+            m_colorOutputMap.Remove( entry.Key );
+        foreach ( var entry in new List<KeyValuePair<CameraDepthOutput, DepthOutput>>( m_depthOutputMap ) )
+          if ( ReferenceEquals( entry.Value.Parent, owner ) )
+            m_depthOutputMap.Remove( entry.Key );
+      }
       m_cameraMap.Remove( camera );
     }
 
@@ -121,16 +195,20 @@ namespace AGXUnity.Sensor
       if ( uCamera == null )
         return;
 
-      uCamera.Lens.FocalLength = (float)parameters.focalLength;
-      uCamera.Lens.FStop = (float)parameters.fStop;
+      float focalLength = (float)parameters.focalLength;
+      float fStop = (float)parameters.fStop;
+      bool autofocus = parameters.autofocus;
+      float focusDistance = (float)( autofocus ? lens.getMinimumFocusDistance() : lens.getFocusDistance() );
+      uCamera.Lens.FocalLength = focalLength;
+      uCamera.Lens.FStop = fStop;
 
-      if ( parameters.autofocus ) {
+      if ( autofocus ) {
         uCamera.Lens.Autofocus = true;
-        uCamera.Lens.MinimumFocusDistance = (float)lens.getMinimumFocusDistance();
+        uCamera.Lens.MinimumFocusDistance = focusDistance;
       }
       else {
         uCamera.Lens.Autofocus = false;
-        uCamera.Lens.FocusDistance = (float)lens.getFocusDistance();
+        uCamera.Lens.FocusDistance = focusDistance;
       }
     }
 
@@ -140,18 +218,22 @@ namespace AGXUnity.Sensor
       if ( uCamera == null )
         return;
 
-      uCamera.Photodetector.SensorSize = new Vector2( (float)parameters.sizeX, (float)parameters.sizeY );
-      uCamera.Photodetector.ISO = (int)parameters.iso;
-      uCamera.Photodetector.ShutterSpeed = (float)parameters.shutterSpeed;
-      uCamera.Photodetector.Resolution = new Vector2Int( parameters.resolutionX, parameters.resolutionY );
+      // Capture the union value before property setters synchronize the native sensor again.
+      bool autoExposure = parameters.autoExposure;
+      float exposure = (float)( autoExposure ? sensor.getDynamicRangeReplacement() : sensor.getExposureCompensationReplacement() );
+      var size = new Vector2( (float)parameters.sizeX, (float)parameters.sizeY );
+      int iso = (int)parameters.iso;
+      float shutterSpeed = (float)parameters.shutterSpeed;
+      var resolution = new Vector2Int( parameters.resolutionX, parameters.resolutionY );
 
-      //    if (parameters->autoExposure)
-      //      neoCameraSensor->setAutoExposure(parameters->exposure.dynamicRange);
-      //    else
-      //      neoCameraSensor->setManualExposureCompensation(parameters->exposure.compensation);
+      uCamera.Photodetector.SensorSize = size;
+      uCamera.Photodetector.ISO = iso;
+      uCamera.Photodetector.ShutterSpeed = shutterSpeed;
+      uCamera.Photodetector.Resolution = resolution;
 
-      //    updateAllIlluminationStrengths(neoCamera);
-      //  }
+      uCamera.Photodetector.SetExposure( autoExposure, exposure );
+      foreach ( var illuminator in uCamera.Illuminators )
+        illuminator.UpdateLightIntensity();
     }
 
     protected override void setCameraLensDistortionNone( agxSensor.Camera camera, agxSensor.CameraLens lens )
@@ -219,77 +301,45 @@ namespace AGXUnity.Sensor
 
     protected override void synhronizeGraphicsActiveIllumination( agxSensor.Camera camera, CameraActiveIllumination illumination, agxSensor.Matrix4x4 transform )
     {
-      //var illum = GetMappedLight( illumination );
-      //if ( illum == null )
-      //  return;
-      //  if (auto neoCamera = self().getOrCreateBackendCameraForInternal(camera))
-      //    if (auto neoCameraIllumination = self().getOrCreateBackendIlluminationForInternal(neoCamera, illumination)) {
-      //      const auto& agxMatrix = *reinterpret_cast<osg::Matrixd*>(transform);
-      //      neoCameraIllumination->transform->setMatrix(agxMatrix);
-
-      //      if (neoCamera->getReferenceIlluminance() != neoCameraIllumination->referenceIlluminance)
-      //        updateIlluminationStrength(neoCamera, neoCameraIllumination);
-      //    }
+      var light = GetMappedLight( illumination.getImplementation() );
+      if ( light?.UnityLight == null )
+        return;
+      SetPose( light.UnityLight.transform, ReadMatrix( transform ) );
+      light.UpdateLightIntensity();
     }
 
     protected override void setPointLightActiveIllumination( agxSensor.Camera camera, CameraActiveIllumination illumination, CameraPointLightParameters parameters )
     {
-      var uCamera = GetMappedCamera( camera );
-      if ( uCamera == null )
+      var light = GetMappedLight( illumination.getImplementation() );
+      if ( light == null )
         return;
-
-
-      //    if (auto neoCameraIllumination = self().getOrCreateBackendIlluminationForInternal(neoCamera, illumination)) {
-      //      auto light = neoCameraIllumination->source->getLight();
-
-      //      const auto position = light->getPosition();
-      //      light->setPosition(osg::Vec4(position.x(), position.y(), position.z(), 1.0f));
-
-      //      light->setConstantAttenuation(0.0f);
-      //      light->setLinearAttenuation(0.0f);
-      //      light->setQuadraticAttenuation(1.0f);
-
-      //      light->setSpotExponent(0.0f);
-      //      light->setSpotCutoff(180.0f);
-
-      //      neoCameraIllumination->intensity = parameters->intensity;
-      //      neoCameraIllumination->color[0] = parameters->color[0];
-      //      neoCameraIllumination->color[1] = parameters->color[1];
-      //      neoCameraIllumination->color[2] = parameters->color[2];
-      //      neoCameraIllumination->flashDuration = parameters->flashDuration;
-
-      //      updateIlluminationStrength(neoCamera, neoCameraIllumination);
-      //    }
+      var color = ReadColor( parameters.color );
+      float intensity = (float)parameters.intensity;
+      float duration = (float)parameters.flashDuration;
+      light.IlluminatorType = Illuminator.Type.Point;
+      light.Color = color;
+      light.Intensity = intensity;
+      light.FlashDuration = duration;
+      light.SynchronizeUnityLight();
     }
 
     protected override void setSpotlightActiveIllumination( agxSensor.Camera camera, CameraActiveIllumination illumination, CameraSpotlightParameters parameters )
     {
-      //  if (auto neoCamera = self().getOrCreateBackendCameraForInternal(camera))
-      //    if (auto neoCameraIllumination = self().getOrCreateBackendIlluminationForInternal(neoCamera, illumination)) {
-      //      auto light = neoCameraIllumination->source->getLight();
-
-      //      const auto position = light->getPosition();
-      //      light->setPosition(osg::Vec4(position.x(), position.y(), position.z(), 1.0f));
-
-      //      light->setConstantAttenuation(0.0f);
-      //      light->setLinearAttenuation(0.0f);
-      //      light->setQuadraticAttenuation(1.0f);
-
-      //      const agx::Real innerAngle = std::min(parameters->angle.inner, parameters->angle.outer);
-      //      if (innerAngle == parameters->angle.outer)
-      //        light->setSpotExponent(0.0f);
-      //      else  // To get an okay-ish dual-angle approximation we assume inner angle will hold 90% intensity
-      //        light->setSpotExponent(std::min(128.0f, static_cast<float>(-0.1053605157 / std::log(std::cos(innerAngle)))));
-      //      light->setSpotCutoff(static_cast<float>(parameters->angle.outer / agx::PI * 180.0));
-
-      //      neoCameraIllumination->intensity = parameters->intensity;
-      //      neoCameraIllumination->color[0] = parameters->color[0];
-      //      neoCameraIllumination->color[1] = parameters->color[1];
-      //      neoCameraIllumination->color[2] = parameters->color[2];
-      //      neoCameraIllumination->flashDuration = parameters->flashDuration;
-
-      //      updateIlluminationStrength(neoCamera, neoCameraIllumination);
-      //    }
+      var light = GetMappedLight( illumination.getImplementation() );
+      if ( light == null )
+        return;
+      // Native cone half-angles follow the intensity and RGB values in this ABI struct.
+      var angles = new double[ 2 ];
+      Marshal.Copy( IntPtr.Add( CameraSpotlightParameters.getCPtr( parameters ).Handle, 4 * sizeof( double ) ), angles, 0, 2 );
+      var color = ReadColor( parameters.color );
+      float intensity = (float)parameters.intensity;
+      float duration = (float)parameters.flashDuration;
+      light.IlluminatorType = Illuminator.Type.Spot;
+      light.ConeAngles = new Vector2( (float)angles[ 0 ], (float)angles[ 1 ] ) * ( 2 * Mathf.Rad2Deg );
+      light.Color = color;
+      light.Intensity = intensity;
+      light.FlashDuration = duration;
+      light.SynchronizeUnityLight();
     }
 
     protected override void setCameraColorOutputAddress( agxSensor.Camera camera, CameraColorOutput agxOutput, ByteSpan outputAddress )
@@ -300,7 +350,7 @@ namespace AGXUnity.Sensor
       output.NativeOutputSpan = outputAddress;
     }
 
-    private agxSensor.CameraColorOutput.ChannelType Convert( agxSensor.CameraOutputChannelType src )
+    internal static agxSensor.CameraColorOutput.ChannelType ConvertChannelType( agxSensor.CameraOutputChannelType src )
     {
       return src switch
       {
@@ -323,13 +373,14 @@ namespace AGXUnity.Sensor
       if ( !m_colorOutputMap.TryGetValue( agxOutput, out var output ) )
         return;
 
+      var mapping = ReadMatrix( parameters.colorMappingMatrix );
       output.ChannelCount = parameters.channelCount;
-      output.ChannelType = Convert( parameters.channelType );
+      output.ChannelType = ConvertChannelType( parameters.channelType );
       output.Resolution = new Vector2Int( parameters.resolutionX, parameters.resolutionY );
       output.Gamma = (float)parameters.gamma;
       output.IlluminanceCutoff = new Vector2( (float)parameters.relativeIlluminanceCutoff.lower, (float)parameters.relativeIlluminanceCutoff.upper );
       output.Framerate = (float)parameters.framerate;
-      //    neoCameraOutput->setColorMappingMatrix(*reinterpret_cast<const osg::Matrixd*>(&parameters->colorMappingMatrix));
+      output.ColorMapping = mapping;
     }
 
     protected override void captureCameraColorOutput( agxSensor.Camera camera, CameraColorOutput agxOutput )
@@ -347,251 +398,27 @@ namespace AGXUnity.Sensor
       return output.HasUnreadData( markAsRead );
     }
 
-    protected override void setCameraDepthOutput( agxSensor.Camera camera, CameraDepthOutput output, CameraDepthOutputParameters parameters )
+    protected override void setCameraDepthOutput( agxSensor.Camera camera, CameraDepthOutput agxOutput, CameraDepthOutputParameters parameters )
     {
-      //  if (auto neoCameraOutput = self().getOrCreateBackendDepthOutputForInternal(camera, output)) {
-      //    neoCameraOutput->setImageSize(agx::Vec2i {parameters->resolutionX, parameters->resolutionY});
-      //    neoCameraOutput->setDepthUnit(parameters->depthUnit);
-
-      //    if (parameters->framerate > 0.0)
-      //      neoCameraOutput->setConstantCapture(parameters->framerate);
-      //    else
-      //      neoCameraOutput->setManualCapture();
-
-      //    neoCameraOutput->setRelativeIlluminanceCutoff(
-      //      agx::RangeReal {parameters->relativeIlluminanceCutoff.lower, parameters->relativeIlluminanceCutoff.upper});
-
-      //    switch (parameters->channelType) {
-      //      case agxSensor::CameraOutputChannelType::U8:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::U8);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::I8:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::I8);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::U16:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::U16);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::I16:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::I16);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::U32:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::U32);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::I32:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::I32);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::F32:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::F32);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::U64:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::U64);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::I64:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::I64);
-      //        break;
-      //      case agxSensor::CameraOutputChannelType::F64:
-      //        neoCameraOutput->setOutputChannelType(NeoCameraImageOutput::F64);
-      //        break;
-      //      default:
-      //        break;
-      //    }
-      //  }
+      if ( m_depthOutputMap.TryGetValue( agxOutput, out var output ) )
+        output.ApplyNativeParameters( parameters );
     }
 
-    protected override void captureCameraDepthOutput( agxSensor.Camera camera, CameraDepthOutput output )
+    protected override void setCameraDepthOutputAddress( agxSensor.Camera camera, CameraDepthOutput agxOutput, ByteSpan address )
     {
-      //  if (auto neoCameraOutput = self().getOrCreateBackendDepthOutputForInternal(camera, output))
-      //    neoCameraOutput->capture();
+      if ( m_depthOutputMap.TryGetValue( agxOutput, out var output ) )
+        output.NativeOutputSpan = address;
     }
 
-    protected override bool hasCameraDepthOutputUnreadData( agxSensor.Camera camera, CameraDepthOutput output, bool markAsRead )
+    protected override void captureCameraDepthOutput( agxSensor.Camera camera, CameraDepthOutput agxOutput )
     {
-      //  if (auto neoCameraOutput = self().getOrCreateBackendDepthOutputForInternal(camera, output))
-      //    return neoCameraOutput->hasUnreadData(markAsRead);
-      //  else
-      //    return false;
-      return false;
+      if ( m_depthOutputMap.TryGetValue( agxOutput, out var output ) )
+        output.Capture();
+    }
+
+    protected override bool hasCameraDepthOutputUnreadData( agxSensor.Camera camera, CameraDepthOutput agxOutput, bool markAsRead )
+    {
+      return m_depthOutputMap.TryGetValue( agxOutput, out var output ) && output.HasUnreadData( markAsRead );
     }
   }
 }
-
-//NeoCameraSensorBackend* s_neoCameraSensorBackendInstance = nullptr;
-
-//void NeoCameraSensorBackend::configure(
-//  osg::Group* sceneGraph, osg::Node* sceneNode, agxSDK::Simulation* simulation /*= nullptr*/, bool override /*= false*/)
-//{
-//  bool uninitialized =
-//    self().m_sceneGraph == nullptr && self().m_sceneNode == nullptr && self().m_simulation == nullptr;
-//  if (uninitialized || override) {
-//    bool sceneGraphChanged = self().m_sceneGraph != sceneGraph || self().m_sceneNode != sceneNode;
-//    bool simulationChanged = self().m_simulation != simulation;
-
-//    self().m_sceneGraph = sceneGraph;
-//    self().m_sceneNode = sceneNode;
-//    self().m_simulation = simulation;
-
-//    bool sceneGraphInitialized = self().m_sceneGraph != nullptr && self().m_sceneNode != nullptr;
-//    bool simulationInitialized = self().m_simulation != nullptr;
-
-//    if (sceneGraphChanged && sceneGraphInitialized) {
-//      for (auto& entry : self().m_sensorMap)
-//        entry.second->registerToSceneGraph(self().m_sceneGraph, self().m_sceneNode);
-//    }
-
-//    if (simulationChanged && simulationInitialized)
-//      for (auto& entry : self().m_sensorMap)
-//        entry.second->setConnectedSimulation(self().m_simulation);
-//  }
-//}
-
-//void NeoCameraSensorBackend::injectAsCameraDefault()
-//{
-//  agxSensor::Camera::setDefaultCameraBackend(*self().m_backend);
-//}
-
-//NeoCamera* NeoCameraSensorBackend::getOrCreateBackendCameraFor(agxSensor::Camera* camera)
-//{
-//  return self().getOrCreateBackendCameraForInternal(camera);
-//}
-
-//void NeoCameraSensorBackend::eraseBackendCameraOf(agxSensor::Camera* camera)
-//{
-//  return self().eraseBackendCameraOfInternal(camera);
-//}
-
-//bool NeoCameraSensorBackend::hasBackendCamera(agxSensor::Camera* camera)
-//{
-//  return self().hasBackendCameraInternal(camera);
-//}
-
-//NeoCameraSensorBackend& NeoCameraSensorBackend::self()
-//{
-//  if (s_neoCameraSensorBackendInstance == nullptr)
-//    s_neoCameraSensorBackendInstance = new NeoCameraSensorBackend();
-//  return *s_neoCameraSensorBackendInstance;
-//}
-
-//void NeoCameraSensorBackend::setCameraColorOutputAddress(
-//  agxSensor::Camera* camera, agxSensor::CameraColorOutput* output, void* outputAddress)
-//{
-//  if (auto neoCameraOutput = self().getOrCreateBackendColorOutputForInternal(camera, output))
-//    neoCameraOutput->setExternalData(outputAddress);
-//}
-
-//void NeoCameraSensorBackend::setCameraDepthOutputAddress(
-//  agxSensor::Camera* camera, agxSensor::CameraDepthOutput* output, void* outputAddress)
-//{
-//  if (auto neoCameraOutput = self().getOrCreateBackendDepthOutputForInternal(camera, output))
-//    neoCameraOutput->setExternalData(outputAddress);
-//}
-
-//void NeoCameraSensorBackend::updateAllIlluminationStrengths(NeoCamera* neoCamera)
-//{
-//  auto entries = self().m_sensorIlluminationMap.find(neoCamera);
-//  if (entries != self().m_sensorIlluminationMap.end())
-//    for (auto& lightEntryPair : entries->second)
-//      updateIlluminationStrength(neoCamera, lightEntryPair.second.get());
-//}
-
-//NeoCamera* NeoCameraSensorBackend::getOrCreateBackendCameraForInternal(agxSensor::Camera* camera)
-//{
-//  auto entry = m_sensorMap.find(camera);
-//  if (entry == m_sensorMap.end()) {
-//    NeoCameraRef neoCamera = new NeoCamera();
-
-//    bool sceneGraphInitialized = m_sceneGraph != nullptr && m_sceneNode != nullptr;
-//    if (sceneGraphInitialized)
-//      neoCamera->registerToSceneGraph(m_sceneGraph, m_sceneNode);
-
-//    bool simulationInitialized = m_simulation != nullptr;
-//    if (simulationInitialized)
-//      neoCamera->setConnectedSimulation(m_simulation);
-
-//    return m_sensorMap.insert_or_assign(camera, neoCamera).first->second.get();
-//  }
-//  else
-//    return entry->second.get();
-//}
-
-//void NeoCameraSensorBackend::eraseBackendCameraOfInternal(agxSensor::Camera* camera)
-//{
-//  m_sensorColorOutputMap.erase(camera);
-
-//  auto camerEntry = m_sensorMap.find(camera);
-//  if (camerEntry != m_sensorMap.end()) {
-//    m_sensorIlluminationMap.erase(camerEntry->second);
-//    m_sensorMap.erase(camerEntry);
-//  }
-//}
-
-//bool NeoCameraSensorBackend::hasBackendCameraInternal(agxSensor::Camera* camera)
-//{
-//  return m_sensorMap.find(camera) != m_sensorMap.end();
-//}
-
-//NeoCameraSensorBackend::ActiveIllumination* NeoCameraSensorBackend::getOrCreateBackendIlluminationForInternal(
-//  agxOSG::NeoCamera* neoCamera, agxSensor::CameraActiveIllumination* illumination)
-//{
-//  auto entry = m_sensorIlluminationMap.find(neoCamera);
-//  if (entry == m_sensorIlluminationMap.end())
-//    entry = m_sensorIlluminationMap.insert_or_assign(neoCamera, NeoCameraSensorIlluminationMap::mapped_type {}).first;
-
-//  auto illuminationEntry = entry->second.find(illumination);
-//  if (illuminationEntry == entry->second.end()) {
-//    std::unique_ptr<ActiveIllumination> lightEntry(new ActiveIllumination {
-//      new osg::MatrixTransform(), new osg::LightSource(), 0.0, {0.0, 0.0, 0.0},
-//           neoCamera->getReferenceIlluminance()
-//    });
-//    lightEntry->source->getLight()->setPosition(osg::Vec4 {0.0f, 0.0f, 0.0f, 1.0f});
-//    lightEntry->source->getLight()->setDirection(osg::Vec3 {1.0f, 0.0f, 0.0f});
-//    lightEntry->transform->addChild(lightEntry->source);
-//    neoCamera->add(lightEntry->transform);
-//    return entry->second.insert_or_assign(illumination, std::move(lightEntry)).first->second.get();
-//  }
-//  else
-//    return illuminationEntry->second.get();
-//}
-
-//NeoCameraColorImageOutput* NeoCameraSensorBackend::getOrCreateBackendColorOutputForInternal(
-//  agxSensor::Camera* camera, agxSensor::CameraColorOutput* output)
-//{
-//  auto entry = m_sensorColorOutputMap.find(camera);
-//  if (entry == m_sensorColorOutputMap.end())
-//    entry = m_sensorColorOutputMap.insert_or_assign(camera, NeoCameraSensorColorOutputMap::mapped_type {}).first;
-
-//  auto outputEntry = entry->second.find(output);
-//  if (outputEntry == entry->second.end()) {
-//    if (auto neoCamera = getOrCreateBackendCameraFor(camera)) {
-//      NeoCameraColorImageOutputRef neoCameraOutput = new NeoCameraColorImageOutput();
-//      neoCamera->add(neoCameraOutput);
-//      return entry->second.insert_or_assign(output, neoCameraOutput).first->second.get();
-//    }
-//    else
-//      return nullptr;
-//  }
-//  else
-//    return outputEntry->second.get();
-//}
-
-//NeoCameraDepthImageOutput* NeoCameraSensorBackend::getOrCreateBackendDepthOutputForInternal(
-//  agxSensor::Camera* camera, agxSensor::CameraDepthOutput* output)
-//{
-//  auto entry = m_sensorDepthOutputMap.find(camera);
-//  if (entry == m_sensorDepthOutputMap.end())
-//    entry = m_sensorDepthOutputMap.insert_or_assign(camera, NeoCameraSensorDepthOutputMap::mapped_type {}).first;
-
-//  auto outputEntry = entry->second.find(output);
-//  if (outputEntry == entry->second.end()) {
-//    if (auto neoCamera = getOrCreateBackendCameraFor(camera)) {
-//      NeoCameraDepthImageOutputRef neoCameraOutput = new NeoCameraDepthImageOutput();
-//      neoCamera->add(neoCameraOutput);
-//      return entry->second.insert_or_assign(output, neoCameraOutput).first->second.get();
-//    }
-//    else
-//      return nullptr;
-//  }
-//  else
-//    return outputEntry->second.get();
-//}
-
-//#endif

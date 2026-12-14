@@ -66,6 +66,22 @@ namespace AGXUnity.Sensor
     }
 
     internal Light UnityLight { get; set; }
+    internal agxSensor.CameraActiveIllumination NativeProxy { get; private set; }
+
+    internal void EnsureNativeProxy()
+    {
+      if ( Native == null || NativeProxy != null || Parent?.Native == null )
+        return;
+      NativeProxy = Native.createCameraActiveIlluminationProxy().get();
+      NativeProxy.getFrame().setParent( Parent.Native.getFrame() );
+      Parent.Native.addChild( NativeProxy );
+    }
+
+    internal void SynchronizePose()
+    {
+      if ( NativeProxy != null && UnityLight != null )
+        CameraBackend.SetPose( UnityLight.transform, NativeProxy.getFrame().getMatrix() );
+    }
 
     internal bool NativeMatchesConfiguration =>
       Native == null ||
@@ -79,15 +95,15 @@ namespace AGXUnity.Sensor
       agxSensor.ICameraActiveIllumination native = null;
       if ( IlluminatorType == Type.Spot ) {
         native = new agxSensor.CameraSpotlight(
-          new agx.AffineMatrix4x4(),
+          agx.AffineMatrix4x4.identity(),
           Intensity,
           new agx.Vec3( Color.r, Color.g, Color.b ),
-          new agx.RangeReal( ConeAngles.x, ConeAngles.y ),
+          new agx.RangeReal( ConeAngles.x * Mathf.Deg2Rad * 0.5f, ConeAngles.y * Mathf.Deg2Rad * 0.5f ),
           FlashDuration );
       }
       else {
         native = new agxSensor.CameraPointLight(
-          new agx.AffineMatrix4x4(),
+          agx.AffineMatrix4x4.identity(),
           Intensity,
           new agx.Vec3( Color.r, Color.g, Color.b ),
           FlashDuration );
@@ -109,7 +125,7 @@ namespace AGXUnity.Sensor
       if ( Native is agxSensor.CameraSpotlight spotlight ) {
         spotlight.setColor( nativeColor );
         spotlight.setIntensity( Intensity );
-        spotlight.setConeAngle( new agx.RangeReal( ConeAngles.x, ConeAngles.y ) );
+        spotlight.setConeAngle( new agx.RangeReal( ConeAngles.x * Mathf.Deg2Rad * 0.5f, ConeAngles.y * Mathf.Deg2Rad * 0.5f ) );
         spotlight.setFlashDuration( FlashDuration );
       }
       else if ( Native is agxSensor.CameraPointLight pointLight ) {
@@ -123,6 +139,8 @@ namespace AGXUnity.Sensor
 
     protected override void NativeSync()
     {
+      m_coneAngles.y = Mathf.Clamp( m_coneAngles.y, 1.0f, 179.0f );
+      m_coneAngles.x = Mathf.Clamp( m_coneAngles.x, 0.0f, m_coneAngles.y );
       SynchronizeConfiguration();
     }
 
@@ -144,18 +162,17 @@ namespace AGXUnity.Sensor
 
     protected override void DisposeNative()
     {
+      if ( NativeProxy != null ) {
+        Parent?.Native?.removeChild( NativeProxy );
+        NativeProxy.Dispose();
+        NativeProxy = null;
+      }
       if ( Native != null )
         CameraBackend.Instance.UnmapLight( Native );
       UnityLight = null;
     }
 
     public void UpdateLightIntensity()
-    {
-      if ( UnityLight != null && float.IsFinite( FlashDuration ) && LastFlash < Time.time )
-        UnityLight.enabled = false;
-    }
-
-    public void Flash()
     {
       if ( Parent == null || UnityLight == null )
         return;
@@ -167,14 +184,21 @@ namespace AGXUnity.Sensor
 
       // Scaling based on flash duration throughout camera frame (t0.1, exponential falloff).
       float flashScale = 1.0f;
-      if ( float.IsFinite( FlashDuration ) && FlashDuration > 0.0f ) {
+      if ( FlashDuration == 0.0f )
+        flashScale = 0.0f;
+      else if ( float.IsFinite( FlashDuration ) ) {
         float scaledTime = 2.302585093f * Parent.Photodetector.ShutterSpeed / FlashDuration;
-        flashScale = ( 1.0f - Mathf.Exp( -scaledTime ) ) / scaledTime;
+        flashScale = scaledTime > 1e-5f ? ( 1.0f - Mathf.Exp( -scaledTime ) ) / scaledTime : 1.0f;
       }
 
       UnityLight.intensity = baseIntensity * flashScale;
-      UnityLight.enabled = true;
+      UnityLight.enabled = FlashDuration > 0.0f && ( !float.IsFinite( FlashDuration ) || LastFlash >= Time.time );
+    }
+
+    public void Flash()
+    {
       LastFlash = Time.time;
+      UpdateLightIntensity();
     }
   }
 }

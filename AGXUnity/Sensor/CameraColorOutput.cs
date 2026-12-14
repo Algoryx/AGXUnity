@@ -138,6 +138,15 @@ namespace AGXUnity.Sensor
     }
 
     [SerializeField]
+    [Tooltip( "Linear RGBA color transform applied before gamma correction." )]
+    private Matrix4x4 m_colorMapping = Matrix4x4.identity;
+    public Matrix4x4 ColorMapping
+    {
+      get => m_colorMapping;
+      set => PropertyUtil.Assign( ref m_colorMapping, value, this );
+    }
+
+    [SerializeField]
     private Vector2 m_illuminanceCutoff = new Vector2(0,1);
 
     public Vector2 IlluminanceCutoff
@@ -229,6 +238,8 @@ namespace AGXUnity.Sensor
         Native.setChannelCount( ChannelCount );
         Native.setChannelType( ChannelType );
         Native.setGamma( Gamma );
+        using var mapping = CameraBackend.ToNativeMatrix( ColorMapping );
+        Native.setColorMappingMatrix( mapping );
         Native.setRelativeIlluminanceCutoff( new agx.RangeReal( IlluminanceCutoff.x, IlluminanceCutoff.y ) );
         if ( ConstantCapture )
           Native.setConstantCapture( Framerate );
@@ -311,7 +322,7 @@ namespace AGXUnity.Sensor
       s_conversionCompute.SetInt( "OutputType", (int)ChannelType );
       s_conversionCompute.SetFloats( "IlluminanceCutoff", IlluminanceCutoff.x, IlluminanceCutoff.y );
       s_conversionCompute.SetFloat( "GammaInv", 1 / Gamma );
-      s_conversionCompute.SetMatrix( "ColorMapping", Matrix4x4.identity );
+      s_conversionCompute.SetMatrix( "ColorMapping", ColorMapping );
       s_conversionCompute.SetTexture( s_conversionKernel, "Source", Parent.Output );
       s_conversionCompute.SetBuffer( s_conversionKernel, "Result", OutputBuffer );
 
