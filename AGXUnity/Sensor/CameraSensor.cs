@@ -293,6 +293,12 @@ namespace AGXUnity.Sensor
 
     public SubcomponentList<ColorOutput, CameraSensor> Outputs => m_outputs;
 
+    public CameraSensor()
+    {
+      m_illuminators.OnChange += SynchronizeNative;
+      m_outputs.OnChange += SynchronizeNative;
+    }
+
     public void SynchronizeNative()
     {
       if ( m_isSynchronizingConfiguration )
@@ -323,13 +329,7 @@ namespace AGXUnity.Sensor
         return;
       }
 
-      if ( Output != null ) {
-        Output.Release();
-        if ( Application.isPlaying )
-          Destroy( Output );
-        else
-          DestroyImmediate( Output );
-      }
+      ReleaseRenderTexture();
 
       Output = new RenderTexture( Photodetector.Resolution.x, Photodetector.Resolution.y, 8, RenderTextureFormat.Default )
       {
@@ -337,6 +337,21 @@ namespace AGXUnity.Sensor
         name = name + "_Output"
       };
       CameraComponent.targetTexture = Output;
+    }
+
+    private void ReleaseRenderTexture()
+    {
+      if ( Output == null )
+        return;
+      var camera = CameraComponent;
+      if ( camera != null && camera.targetTexture == Output )
+        camera.targetTexture = null;
+      Output.Release();
+      if ( Application.isPlaying )
+        Destroy( Output );
+      else
+        DestroyImmediate( Output );
+      Output = null;
     }
 
     private void SynchronizeCameraFromUnity()
@@ -392,7 +407,7 @@ namespace AGXUnity.Sensor
       bool orderChanged = !SameOrder( m_configuredOutputs, current );
 
       foreach ( var previous in m_configuredOutputs )
-        if ( !current.Contains( previous ) )
+        if ( !current.Contains( previous ) || !previous.NativeMatchesConfiguration )
           previous.Disconnect();
 
       if ( Native != null ) {
@@ -544,9 +559,6 @@ namespace AGXUnity.Sensor
 
     protected override bool Initialize()
     {
-      m_illuminators.OnChange += SynchronizeNative;
-      m_outputs.OnChange += SynchronizeNative;
-
       if ( AGXUnity.Utils.RenderingUtils.DetectPipeline() != Utils.RenderingUtils.PipelineType.Universal )
         Debug.LogWarning( "Camera sensors are designed to work with URP, which is not currently selected. Sensor might not work as intended" );
 
@@ -569,6 +581,8 @@ namespace AGXUnity.Sensor
 
     protected override void OnDestroy()
     {
+      m_illuminators.OnChange -= SynchronizeNative;
+      m_outputs.OnChange -= SynchronizeNative;
       if ( Simulation.HasInstance ) {
         Simulation.Instance.StepCallbacks.PreStepForward -= PreStep;
         Simulation.Instance.StepCallbacks.PostStepForward -= PostStep;
@@ -589,14 +603,7 @@ namespace AGXUnity.Sensor
       Lens.Disconnect();
       Photodetector.Disconnect();
 
-      if ( Output != null ) {
-        Output.Release();
-        if ( Application.isPlaying )
-          Destroy( Output );
-        else
-          DestroyImmediate( Output );
-        Output = null;
-      }
+      ReleaseRenderTexture();
 
       CameraBackend.Instance.UnmapCamera( Native );
       Native?.Dispose();
