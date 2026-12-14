@@ -3,8 +3,10 @@ using AGXUnityEditor;
 using NUnit.Framework;
 using System.Reflection;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.UIElements;
 
 #if HAS_URP
 using AGXUnity.Rendering.PostProcessing;
@@ -71,9 +73,70 @@ namespace AGXUnityTesting.Editor
       Assert.That( m_sensor.Output.height, Is.EqualTo( 200 ) );
     }
 
+    [TestCase( CameraSensor.LensDistortionModel.None, null )]
+    [TestCase( CameraSensor.LensDistortionModel.KannalaBrandt, "m_coefficients" )]
+    [TestCase( CameraSensor.LensDistortionModel.UsenkoDemmel, "m_xi" )]
+    [TestCase( CameraSensor.LensDistortionModel.LookupTable, "m_rayEnterDirections" )]
+    public void DistortionSelectorRebuildsFieldsWhenTheModelChanges( CameraSensor.LensDistortionModel model, string field )
+    {
+      m_sensor.Lens.LensDistortion = new LensDistortionBrownConrady();
+      var serialized = new SerializedObject( m_sensor );
+      var property = serialized.FindProperty( "m_lens.m_lensDistortion" );
+      var drawer = new AGXUnityEditor.Editors.LensDistortionEditor();
+      var root = drawer.CreatePropertyGUI( property );
+      var window = ScriptableObject.CreateInstance<EditorWindow>();
+      try {
+        window.Show();
+        window.rootVisualElement.Add( root );
+        var selector = root.Q<EnumField>();
+        Assert.That( selector.value, Is.EqualTo( CameraSensor.LensDistortionModel.BrownConrady ) );
+        selector.value = model;
+        serialized.Update();
+        if ( field == null ) {
+          Assert.That( m_sensor.Lens.LensDistortion, Is.Null );
+          Assert.That( root.Query<PropertyField>().ToList(), Is.Empty );
+        }
+        else {
+          Assert.That( property.FindPropertyRelative( field ), Is.Not.Null );
+          Assert.That( root.Query<PropertyField>().ToList().Exists( p => p.bindingPath.EndsWith( field ) ), Is.True );
+          Assert.That( root.Query<PropertyField>().ToList().Exists( p => p.bindingPath.EndsWith( "m_radialCoefficients" ) ), Is.False );
+        }
+      }
+      finally {
+        window.Close();
+      }
+    }
+
 #if HAS_URP
     private static VolumeProfile SensorProfile( CameraSensor sensor ) =>
       (VolumeProfile)typeof( CameraSensor ).GetField( "m_volumeProfile", BindingFlags.Instance | BindingFlags.NonPublic ).GetValue( sensor );
+
+    [Test]
+    public void NewDistortionModelsReachTheVolumeProfileAndResetOnRemoval()
+    {
+      var fisheye = new LensDistortionKannalaBrandt { Coefficients = new Vector4( 0.1f, 0.2f, 0.3f, 0.4f ) };
+      m_sensor.Lens.LensDistortion = fisheye;
+      m_sensor.SynchronizeNative();
+      SensorProfile( m_sensor ).TryGet( out AGXLensDistortion volume );
+      Assert.That( volume.type.value, Is.EqualTo( CameraSensor.LensDistortionModel.KannalaBrandt ) );
+      Assert.That( volume.fisheyeCoefficients.value, Is.EqualTo( fisheye.Coefficients ) );
+      volume.fisheyeCoefficients.value = Vector4.zero;
+      Assert.That( volume.IsActive(), Is.True );
+
+      m_sensor.Lens.LensDistortion = new LensDistortionUsenkoDemmel { Xi = 0.4f, Alpha = 0.6f };
+      m_sensor.SynchronizeNative();
+      Assert.That( volume.type.value, Is.EqualTo( CameraSensor.LensDistortionModel.UsenkoDemmel ) );
+      Assert.That( volume.doubleSphereCoefficients.value, Is.EqualTo( new Vector2( 0.4f, 0.6f ) ) );
+
+      m_sensor.Lens.LensDistortion = new LensDistortionLookupTable();
+      m_sensor.SynchronizeNative();
+      Assert.That( volume.type.value, Is.EqualTo( CameraSensor.LensDistortionModel.LookupTable ) );
+      Assert.That( volume.IsActive(), Is.True );
+      m_sensor.Lens.LensDistortion = null;
+      m_sensor.SynchronizeNative();
+      Assert.That( volume.IsActive(), Is.False );
+      Assert.That( volume.rayEnterDirections.value, Is.Null );
+    }
 
     [TestCase( false )]
     [TestCase( true )]

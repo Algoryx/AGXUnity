@@ -206,6 +206,20 @@
                 },
                 "m_SlotId": 5
             }
+        },
+        {
+            "m_OutputSlot": {
+                "m_Node": {
+                    "m_Id": "0692a3c8eef34d47bfce8bb1ca282e1f"
+                },
+                "m_SlotId": 7
+            },
+            "m_InputSlot": {
+                "m_Node": {
+                    "m_Id": "d8f6f05dc0824132bd3f0813e2efd5d3"
+                },
+                "m_SlotId": 8
+            }
         }
     ],
     "m_VertexContext": {
@@ -257,7 +271,7 @@
     "m_Group": {
         "m_Id": ""
     },
-    "m_Name": "undistortedPointBrownConrady (Custom Function)",
+    "m_Name": "undistortedPointLensDistortion (Custom Function)",
     "m_DrawState": {
         "m_Expanded": true,
         "m_Position": {
@@ -289,6 +303,9 @@
         },
         {
             "m_Id": "7f348c883d7e4218b998e4baed41cd2d"
+        },
+        {
+            "m_Id": "ba1e676be1f043b7a5a66d974f24ba02"
         }
     ],
     "synonyms": [
@@ -303,7 +320,7 @@
         "m_SerializableColors": []
     },
     "m_SourceType": 0,
-    "m_FunctionName": "undistortedPointBrownConrady",
+    "m_FunctionName": "undistortedPointLensDistortion",
     "m_FunctionSource": "41453c40933dfaa4894a698536fd07cf",
     "m_FunctionSourceUsePragmas": true,
     "m_FunctionBody": "Enter function body here..."
@@ -542,21 +559,6 @@
     "m_Hidden": false,
     "m_ShaderOutputName": "Out",
     "m_StageCapability": 3,
-    "m_Value": 0.0,
-    "m_DefaultValue": 0.0,
-    "m_Labels": []
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
-    "m_ObjectId": "34956db9f25b4c558c953182ccbca5da",
-    "m_Id": 4,
-    "m_DisplayName": "R",
-    "m_SlotType": 1,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "R",
-    "m_StageCapability": 2,
     "m_Value": 0.0,
     "m_DefaultValue": 0.0,
     "m_Labels": []
@@ -866,21 +868,6 @@
 }
 
 {
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
-    "m_ObjectId": "838940653aea4c818de2beab65525835",
-    "m_Id": 6,
-    "m_DisplayName": "B",
-    "m_SlotType": 1,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "B",
-    "m_StageCapability": 2,
-    "m_Value": 0.0,
-    "m_DefaultValue": 0.0,
-    "m_Labels": []
-}
-
-{
     "m_SGVersion": 1,
     "m_Type": "UnityEditor.ShaderGraph.Internal.Vector1ShaderProperty",
     "m_ObjectId": "a0e6711cc3224b06919504056701074f",
@@ -1093,41 +1080,13 @@
 }
 
 {
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
-    "m_ObjectId": "c95c7a7e49c84d7b89f049252b71f812",
-    "m_Id": 5,
-    "m_DisplayName": "G",
-    "m_SlotType": 1,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "G",
-    "m_StageCapability": 2,
-    "m_Value": 0.0,
-    "m_DefaultValue": 0.0,
-    "m_Labels": []
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.SamplerStateMaterialSlot",
-    "m_ObjectId": "cd37fda9f4f54fe38351a96491ab8cd0",
-    "m_Id": 3,
-    "m_DisplayName": "Sampler",
-    "m_SlotType": 0,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "Sampler",
-    "m_StageCapability": 3,
-    "m_BareResource": false
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.SampleTexture2DNode",
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.ShaderGraph.CustomFunctionNode",
     "m_ObjectId": "d8f6f05dc0824132bd3f0813e2efd5d3",
     "m_Group": {
         "m_Id": ""
     },
-    "m_Name": "Sample Texture 2D",
+    "m_Name": "sampleDistortedImage (Custom Function)",
     "m_DrawState": {
         "m_Expanded": true,
         "m_Position": {
@@ -1140,28 +1099,19 @@
     },
     "m_Slots": [
         {
-            "m_Id": "6ebdaa20cd9942ebb745cfa2cb87d9e2"
-        },
-        {
-            "m_Id": "34956db9f25b4c558c953182ccbca5da"
-        },
-        {
-            "m_Id": "c95c7a7e49c84d7b89f049252b71f812"
-        },
-        {
-            "m_Id": "838940653aea4c818de2beab65525835"
-        },
-        {
-            "m_Id": "0d99f349f8954b608791f26a422fb1a9"
-        },
-        {
             "m_Id": "2b296d65956f4dcc92d0e77632d8a6b1"
         },
         {
             "m_Id": "ebbe17b9bc5c4ddb87df7fe388a3d631"
         },
         {
-            "m_Id": "cd37fda9f4f54fe38351a96491ab8cd0"
+            "m_Id": "8eebcb34778d446587c9bb2566394c97"
+        },
+        {
+            "m_Id": "6ebdaa20cd9942ebb745cfa2cb87d9e2"
+        },
+        {
+            "m_Id": "0d99f349f8954b608791f26a422fb1a9"
         }
     ],
     "synonyms": [
@@ -1174,10 +1124,11 @@
     "m_CustomColors": {
         "m_SerializableColors": []
     },
-    "m_TextureType": 0,
-    "m_NormalMapSpace": 0,
-    "m_EnableGlobalMipBias": true,
-    "m_MipSamplingMode": 0
+    "m_SourceType": 0,
+    "m_FunctionSource": "41453c40933dfaa4894a698536fd07cf",
+    "m_FunctionSourceUsePragmas": true,
+    "m_FunctionBody": "Enter function body here...",
+    "m_FunctionName": "sampleDistortedImage"
 }
 
 {
@@ -1364,3 +1315,32 @@
     "m_ObjectId": "ffa6b69e78824f4890c9656d40e61af8"
 }
 
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
+    "m_ObjectId": "ba1e676be1f043b7a5a66d974f24ba02",
+    "m_Id": 7,
+    "m_DisplayName": "valid",
+    "m_SlotType": 1,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "valid",
+    "m_StageCapability": 3,
+    "m_Value": 1.0,
+    "m_DefaultValue": 1.0,
+    "m_Labels": []
+}
+
+{
+    "m_SGVersion": 0,
+    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
+    "m_ObjectId": "8eebcb34778d446587c9bb2566394c97",
+    "m_Id": 8,
+    "m_DisplayName": "valid",
+    "m_SlotType": 0,
+    "m_Hidden": false,
+    "m_ShaderOutputName": "valid",
+    "m_StageCapability": 3,
+    "m_Value": 1.0,
+    "m_DefaultValue": 1.0,
+    "m_Labels": []
+}

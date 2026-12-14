@@ -128,6 +128,14 @@ namespace AGXUnity.Rendering.PostProcessing
       {
         public Material material;
         public TextureHandle inputTexture;
+        public Sensor.CameraSensor.LensDistortionModel model;
+        public Vector3 radialCoefficients;
+        public Vector2 tangentialCoefficients;
+        public Vector4 fisheyeCoefficients;
+        public Vector2 doubleSphereCoefficients;
+        public Vector4 imagePlane;
+        public Texture rayEnterDirections;
+        public Vector4 imagePositionDomain;
       }
 
       private static void ExecuteMainPass( MainPassData data, RasterGraphContext context )
@@ -137,16 +145,18 @@ namespace AGXUnity.Rendering.PostProcessing
         if ( data.inputTexture.IsValid() )
           s_SharedPropertyBlock.SetTexture( kSourceTexturePropertyId, data.inputTexture );
 
-        // Set the material properties based on the blended values of the custom volume.
-        // For more information, refer to https://docs.unity3d.com/Manual/urp/post-processing/custom-post-processing-with-volume.html
-        AGXLensDistortion myVolume = VolumeManager.instance.stack?.GetComponent<AGXLensDistortion>();
-        if ( myVolume != null ) {
-          s_SharedPropertyBlock.SetFloat( "_k1", myVolume.radialCoefficients.value.x );
-          s_SharedPropertyBlock.SetFloat( "_k2", myVolume.radialCoefficients.value.y );
-          s_SharedPropertyBlock.SetFloat( "_k3", myVolume.radialCoefficients.value.z );
-          s_SharedPropertyBlock.SetFloat( "_p1", myVolume.tangentialCoefficients.value.x );
-          s_SharedPropertyBlock.SetFloat( "_p2", myVolume.tangentialCoefficients.value.y );
-        }
+        s_SharedPropertyBlock.SetFloat( "_k1", data.radialCoefficients.x );
+        s_SharedPropertyBlock.SetFloat( "_k2", data.radialCoefficients.y );
+        s_SharedPropertyBlock.SetFloat( "_k3", data.radialCoefficients.z );
+        s_SharedPropertyBlock.SetFloat( "_p1", data.tangentialCoefficients.x );
+        s_SharedPropertyBlock.SetFloat( "_p2", data.tangentialCoefficients.y );
+        s_SharedPropertyBlock.SetFloat( "_AGXDistortionModel", (int)data.model );
+        s_SharedPropertyBlock.SetVector( "_AGXFisheyeCoefficients", data.fisheyeCoefficients );
+        s_SharedPropertyBlock.SetVector( "_AGXDoubleSphereCoefficients", data.doubleSphereCoefficients );
+        s_SharedPropertyBlock.SetVector( "_AGXImagePlane", data.imagePlane );
+        s_SharedPropertyBlock.SetVector( "_AGXImagePositionDomain", data.imagePositionDomain );
+        s_SharedPropertyBlock.SetFloat( "_AGXHasRayEnterDirections", data.rayEnterDirections != null ? 1 : 0 );
+        s_SharedPropertyBlock.SetTexture( "_AGXRayEnterDirections", data.rayEnterDirections != null ? data.rayEnterDirections : Texture2D.blackTexture );
 
         // Draw to the current render target.
         context.cmd.DrawProcedural( Matrix4x4.identity, data.material, 0, MeshTopology.Triangles, 3, 1, s_SharedPropertyBlock );
@@ -159,11 +169,22 @@ namespace AGXUnity.Rendering.PostProcessing
 
         // Get the resources the pass uses.
         UniversalResourceData resourcesData = frameData.Get<UniversalResourceData>();
-        UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
+        var volume = VolumeManager.instance.stack?.GetComponent<AGXLensDistortion>();
+        if ( volume == null )
+          return;
 
         // Sample from the current color texture.
         using ( var builder = renderGraph.AddRasterRenderPass<MainPassData>( passName, out var passData, profilingSampler ) ) {
           passData.material = m_Material;
+          // Capture this camera's settings before another camera changes the active stack.
+          passData.model = volume.type.value;
+          passData.radialCoefficients = volume.radialCoefficients.value;
+          passData.tangentialCoefficients = volume.tangentialCoefficients.value;
+          passData.fisheyeCoefficients = volume.fisheyeCoefficients.value;
+          passData.doubleSphereCoefficients = volume.doubleSphereCoefficients.value;
+          passData.imagePlane = volume.imagePlane.value;
+          passData.rayEnterDirections = volume.rayEnterDirections.value;
+          passData.imagePositionDomain = volume.imagePositionDomain.value;
 
           TextureHandle destination;
 

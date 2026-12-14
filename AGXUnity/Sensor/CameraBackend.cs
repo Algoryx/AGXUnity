@@ -182,6 +182,41 @@ namespace AGXUnity.Sensor
                                                        (float)coefficients.p2 );
     }
 
+    protected override void setCameraLensDistortionKannalaBrandt( agxSensor.Camera camera, agxSensor.CameraLens lens, LensDistortionKannalaBrandtCoefficients coefficients )
+    {
+      var unityCamera = GetMappedCamera( camera );
+      if ( unityCamera == null )
+        return;
+
+      var distortion = unityCamera.Lens.LensDistortion as LensDistortionKannalaBrandt ?? new LensDistortionKannalaBrandt();
+      distortion.Coefficients = new Vector4( (float)coefficients.k1, (float)coefficients.k2,
+                                             (float)coefficients.k3, (float)coefficients.k4 );
+      unityCamera.Lens.LensDistortion = distortion;
+    }
+
+    protected override void setCameraLensDistortionUsenkoDemmel( agxSensor.Camera camera, agxSensor.CameraLens lens, LensDistortionUsenkoDemmelCoefficients coefficients )
+    {
+      var unityCamera = GetMappedCamera( camera );
+      if ( unityCamera == null )
+        return;
+
+      var distortion = unityCamera.Lens.LensDistortion as LensDistortionUsenkoDemmel ?? new LensDistortionUsenkoDemmel();
+      distortion.Xi = (float)coefficients.xi;
+      distortion.Alpha = (float)coefficients.alpha;
+      unityCamera.Lens.LensDistortion = distortion;
+    }
+
+    protected override void setCameraLensDistortionLookupTable( agxSensor.Camera camera, agxSensor.CameraLens lens, LensDistortionLookupTableMaps maps )
+    {
+      var unityCamera = GetMappedCamera( camera );
+      if ( unityCamera == null )
+        return;
+
+      var distortion = unityCamera.Lens.LensDistortion as LensDistortionLookupTable ?? new LensDistortionLookupTable();
+      distortion.SetMaps( maps );
+      unityCamera.Lens.LensDistortion = distortion;
+    }
+
     protected override void synhronizeGraphicsActiveIllumination( agxSensor.Camera camera, CameraActiveIllumination illumination, agxSensor.Matrix4x4 transform )
     {
       //var illum = GetMappedLight( illumination );

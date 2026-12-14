@@ -1,6 +1,7 @@
 using AGXUnity.Sensor;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace AGXUnityTesting.Runtime
 {
@@ -107,6 +108,191 @@ namespace AGXUnityTesting.Runtime
       Assert.That( illuminatorA.Native, Is.Null );
       Assert.That( sensor.Native.getOutputHandler().getNumChildren(), Is.EqualTo( 1 ) );
       Assert.That( sensor.Native.getModel().getIlluminators().Count, Is.EqualTo( 1 ) );
+    }
+
+    [Test]
+    public void FisheyeModelsSynchronizeAndReleaseReplacedNativeDistortions()
+    {
+      var sensor = CreateCameraSensor();
+      var kannalaBrandt = new LensDistortionKannalaBrandt { Coefficients = new Vector4( 0.1f, 0.02f, 0.003f, 0.0004f ) };
+      sensor.Lens.LensDistortion = kannalaBrandt;
+      sensor.GetInitialized<CameraSensor>();
+      var native = kannalaBrandt.Native;
+      Assert.That( native.getK4(), Is.EqualTo( 0.0004 ).Within( 1e-7 ) );
+      kannalaBrandt.Coefficients = new Vector4( 0.2f, 0.03f, 0.004f, 0.0005f );
+      sensor.SynchronizeNative();
+      Assert.That( kannalaBrandt.Native, Is.SameAs( native ) );
+      Assert.That( native.getK1(), Is.EqualTo( 0.2 ).Within( 1e-7 ) );
+      Assert.That( native.getK4(), Is.EqualTo( 0.0005 ).Within( 1e-7 ) );
+
+      var doubleSphere = new LensDistortionUsenkoDemmel { Xi = 0.4f, Alpha = 0.6f };
+      sensor.Lens.LensDistortion = doubleSphere;
+      Assert.That( kannalaBrandt.Native, Is.Null );
+      Assert.That( doubleSphere.Native.getXi(), Is.EqualTo( 0.4 ).Within( 1e-7 ) );
+      doubleSphere.Alpha = 0.7f;
+      Assert.That( doubleSphere.Native.getAlpha(), Is.EqualTo( 0.7 ).Within( 1e-7 ) );
+      sensor.Lens.LensDistortion = null;
+      Assert.That( doubleSphere.Native, Is.Null );
+    }
+
+    [Test]
+    public void NativeFisheyeCallbacksUpdateTheExistingUnityConfiguration()
+    {
+      var sensor = CreateCameraSensor();
+      sensor.GetInitialized<CameraSensor>();
+      using var kannalaBrandt = new agxSensor.LensDistortionKannalaBrandt( 0.1, 0.02, 0.003, 0.0004 );
+      kannalaBrandt.synchronizeParameters( sensor.Native, sensor.NativeLens, sensor.Native.getCameraBackend() );
+      var configuration = sensor.Lens.LensDistortion as LensDistortionKannalaBrandt;
+      Assert.That( configuration, Is.Not.Null );
+      Assert.That( configuration.Coefficients.w, Is.EqualTo( 0.0004f ) );
+      kannalaBrandt.setK4( 0.5 );
+      kannalaBrandt.synchronizeParameters( sensor.Native, sensor.NativeLens, sensor.Native.getCameraBackend() );
+      Assert.That( sensor.Lens.LensDistortion, Is.SameAs( configuration ) );
+      Assert.That( configuration.Coefficients.w, Is.EqualTo( 0.5f ) );
+
+      using var doubleSphere = new agxSensor.LensDistortionUsenkoDemmel( 0.4, 0.6 );
+      doubleSphere.synchronizeParameters( sensor.Native, sensor.NativeLens, sensor.Native.getCameraBackend() );
+      Assert.That( ( sensor.Lens.LensDistortion as LensDistortionUsenkoDemmel ).Xi, Is.EqualTo( 0.4f ) );
+      Assert.That( configuration.Native, Is.Null );
+    }
+
+    [Test]
+    public void LookupMapsSynchronizeBothDirectionsAndCopyBackendBuffers()
+    {
+      var sensor = CreateCameraSensor();
+      var map = new Texture2D( 2, 1, TextureFormat.RGBAFloat, false, true );
+      try {
+        map.SetPixels( new[] { new Color( -0.2f, 0.1f, -1, 1 ), new Color( 0.2f, 0.1f, -1, 1 ) } );
+        map.Apply();
+        var lookup = new LensDistortionLookupTable { RayEnterDirections = map, RayExitPositions = map };
+        sensor.Lens.LensDistortion = lookup;
+        sensor.GetInitialized<CameraSensor>();
+        var native = lookup.Native;
+        Assert.That( native.getRayEnterDirectionResolution().x, Is.EqualTo( 2 ) );
+        Assert.That( native.getRayEnterDirections()[ 1 ].z, Is.EqualTo( -1 ) );
+        Assert.That( native.getRayExitPositions()[ 1 ].x, Is.EqualTo( 0.2 ).Within( 1e-7 ) );
+
+        map.SetPixel( 1, 0, new Color( 0.3f, 0.4f, -1, 1 ) );
+        map.Apply();
+        sensor.SynchronizeNative();
+        Assert.That( lookup.Native, Is.SameAs( native ) );
+        Assert.That( native.getRayEnterDirections()[ 1 ].y, Is.EqualTo( 0.4 ).Within( 1e-7 ) );
+
+        native.synchronizeParameters( sensor.Native, sensor.NativeLens, sensor.Native.getCameraBackend() );
+        var copiedMap = lookup.RayEnterDirections;
+        Assert.That( copiedMap, Is.Not.SameAs( map ) );
+        Assert.That( copiedMap.GetPixel( 1, 0 ).b, Is.EqualTo( -1 ) );
+        Assert.That( lookup.RayExitPositions.GetPixel( 1, 0 ).g, Is.EqualTo( 0.4f ) );
+        sensor.Lens.LensDistortion = null;
+        Assert.That( lookup.Native, Is.Null );
+        Assert.That( map != null, Is.True );
+      }
+      finally {
+        Object.DestroyImmediate( map );
+      }
+    }
+
+    [TestCase( CameraSensor.LensDistortionModel.KannalaBrandt, false )]
+    [TestCase( CameraSensor.LensDistortionModel.KannalaBrandt, true )]
+    [TestCase( CameraSensor.LensDistortionModel.UsenkoDemmel, false )]
+    [TestCase( CameraSensor.LensDistortionModel.UsenkoDemmel, true )]
+    [TestCase( CameraSensor.LensDistortionModel.LookupTable, false )]
+    [TestCase( CameraSensor.LensDistortionModel.LookupTable, true )]
+    public void DistortionShaderMatchesNativeInverseMapping( CameraSensor.LensDistortionModel model, bool alternate )
+    {
+      if ( SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null ||
+           !SystemInfo.SupportsRenderTextureFormat( RenderTextureFormat.ARGBFloat ) )
+        Assert.Ignore( "This test requires floating point GPU rendering." );
+
+      // The otherwise empty test scene has not rendered a camera yet. Initialize URP
+      // before selecting the fullscreen shader's render-pipeline-specific subshader.
+      CreateCameraSensor().CameraComponent.Render();
+
+      const int size = 16;
+      const int sourceSize = 512;
+      var source = new Texture2D( sourceSize, sourceSize, TextureFormat.RGBAFloat, false, true );
+      var directions = new Texture2D( 2, 2, TextureFormat.RGBAFloat, false, true );
+      var output = new RenderTexture( size, size, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear );
+      var readback = new Texture2D( size, size, TextureFormat.RGBAFloat, false, true );
+      var material = new Material( Shader.Find( "AGXUnity/Shader Graph/CameraLensDistortion" ) );
+      var previous = RenderTexture.active;
+      agxSensor.LensDistortion native = null;
+      try {
+        output.Create();
+#if UNITY_EDITOR
+        UnityEditor.ShaderUtil.CompilePass( material, 0, true );
+#endif
+        // A dense point-sampled ramp measures UVs without a filtered footprint at image edges.
+        source.filterMode = FilterMode.Point;
+        source.wrapMode = TextureWrapMode.Clamp;
+        var sourcePixels = new Color[ sourceSize * sourceSize ];
+        for ( int y = 0; y < sourceSize; ++y )
+          for ( int x = 0; x < sourceSize; ++x )
+            sourcePixels[ y * sourceSize + x ] = new Color( ( x + 0.5f ) / sourceSize, ( y + 0.5f ) / sourceSize, 0, 1 );
+        source.SetPixels( sourcePixels );
+        source.Apply();
+        var coefficients = alternate ? new Vector4( -0.3f, 0.02f, 0.003f, 0.0004f ) : Vector4.zero;
+        var sphere = alternate ? new Vector2( 0.4f, 0.7f ) : Vector2.zero;
+        if ( model == CameraSensor.LensDistortionModel.KannalaBrandt )
+          native = new agxSensor.LensDistortionKannalaBrandt( coefficients.x, coefficients.y, coefficients.z, coefficients.w );
+        else if ( model == CameraSensor.LensDistortionModel.UsenkoDemmel )
+          native = new agxSensor.LensDistortionUsenkoDemmel( sphere.x, sphere.y );
+        else {
+          var pixels = new[] { new Color( -0.3f, -0.2f, -1, 1 ), new Color( 0.3f, -0.2f, -1, 1 ),
+                               new Color( -0.3f, 0.2f, -1, 1 ), new Color( 0.3f, 0.2f, -1, 1 ) };
+          if ( alternate )
+            pixels[ 3 ] = new Color( 0, 0, 1, 1 );
+          directions.SetPixels( pixels );
+          directions.Apply();
+          using var entries = new agx.Vec3Vector();
+          foreach ( var pixel in pixels )
+            entries.Add( new agx.Vec3( pixel.r, pixel.g, pixel.b ) );
+          using var positions = new agx.Vec2Vector();
+          native = new agxSensor.LensDistortionLookupTable( entries, new agx.Vec2i( 2, 2 ), positions,
+            new agx.Vec2i( 0, 0 ), new agx.Bound2( new agx.Vec2( -0.8, -0.6 ), new agx.Vec2( 0.8, 0.6 ) ) );
+        }
+
+        var properties = new MaterialPropertyBlock();
+        properties.SetTexture( "_SourceTexture", source );
+        properties.SetFloat( "_AGXDistortionModel", (int)model );
+        properties.SetVector( "_AGXFisheyeCoefficients", coefficients );
+        properties.SetVector( "_AGXDoubleSphereCoefficients", sphere );
+        properties.SetVector( "_AGXImagePlane", new Vector4( 2, 1.5f, -1, -0.75f ) );
+        properties.SetVector( "_AGXImagePositionDomain", new Vector4( -0.8f, -0.6f, 0.8f, 0.6f ) );
+        properties.SetFloat( "_AGXHasRayEnterDirections", 1 );
+        properties.SetTexture( "_AGXRayEnterDirections", directions );
+        using ( var commands = new CommandBuffer() ) {
+          commands.SetRenderTarget( output );
+          commands.SetViewport( new Rect( 0, 0, size, size ) );
+          commands.DrawProcedural( Matrix4x4.identity, material, 0, MeshTopology.Triangles, 3, 1, properties );
+          Graphics.ExecuteCommandBuffer( commands );
+        }
+        RenderTexture.active = output;
+        readback.ReadPixels( new Rect( 0, 0, size, size ), 0, 0 );
+        var actual = readback.GetPixels();
+        for ( int y = 0; y < size; ++y ) {
+          for ( int x = 0; x < size; ++x ) {
+            var image = new agx.Vec3( 1, 2.0 * ( x + 0.5 ) / size - 1, 1.5 * ( y + 0.5 ) / size - 0.75 );
+            var ray = native.getUndistortedDirection( image );
+            float u = (float)( ray.y / ray.x + 1 ) / 2;
+            float v = (float)( ray.z / ray.x + 0.75 ) / 1.5f;
+            bool valid = ray.x > 1e-7 && u >= 0 && u <= 1 && v >= 0 && v <= 1;
+            var pixel = actual[ y * size + x ];
+            Assert.That( pixel.r, Is.EqualTo( valid ? Mathf.Clamp( u, 0.5f / sourceSize, 1 - 0.5f / sourceSize ) : 0 ).Within( 2e-3 ), $"Red at {x}, {y}" );
+            Assert.That( pixel.g, Is.EqualTo( valid ? Mathf.Clamp( v, 0.5f / sourceSize, 1 - 0.5f / sourceSize ) : 0 ).Within( 2e-3 ), $"Green at {x}, {y}" );
+          }
+        }
+      }
+      finally {
+        RenderTexture.active = previous;
+        native?.Dispose();
+        output.Release();
+        Object.DestroyImmediate( source );
+        Object.DestroyImmediate( directions );
+        Object.DestroyImmediate( output );
+        Object.DestroyImmediate( readback );
+        Object.DestroyImmediate( material );
+      }
     }
 
     private struct Rgb8 { public byte R, G, B; }

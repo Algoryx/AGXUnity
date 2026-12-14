@@ -109,6 +109,9 @@ namespace AGXUnity.Sensor
       set => PropertyUtil.Assign( ref m_lensDistortion, value, this );
     }
 
+    [NonSerialized]
+    private ILensDistortion m_configuredDistortion;
+
     protected override agxSensor.CameraLens InitializeNative()
     {
       return new agxSensor.CameraLensSingleElement();
@@ -144,19 +147,43 @@ namespace AGXUnity.Sensor
         lens.setFocusDistance( FocusDistance );
       }
 
-      if ( LensDistortion is LensDistortionBrownConrady brownConrady ) {
-        if ( !brownConrady.InitializeOrSynchronize( this ) )
-          return;
-        lens.setLensDistortion( brownConrady.Native );
-      }
-      else
+      if ( !ReferenceEquals( m_configuredDistortion, LensDistortion ) ) {
         lens.setLensDistortion( null );
+        DisconnectDistortion();
+        m_configuredDistortion = LensDistortion;
+      }
+
+      lens.setLensDistortion( LensDistortion switch {
+        LensDistortionBrownConrady brownConrady => SynchronizeDistortion( brownConrady ),
+        LensDistortionKannalaBrandt kannalaBrandt => SynchronizeDistortion( kannalaBrandt ),
+        LensDistortionUsenkoDemmel usenkoDemmel => SynchronizeDistortion( usenkoDemmel ),
+        LensDistortionLookupTable lookupTable => SynchronizeDistortion( lookupTable ),
+        _ => null
+      } );
+    }
+
+    private T SynchronizeDistortion<T>( Subcomponent<CameraLens, T> distortion ) where T : agxSensor.LensDistortion =>
+      distortion.InitializeOrSynchronize( this ) ? distortion.Native : null;
+
+    private void DisconnectDistortion()
+    {
+      switch ( m_configuredDistortion ) {
+        case LensDistortionBrownConrady brownConrady: brownConrady.Disconnect(); break;
+        case LensDistortionKannalaBrandt kannalaBrandt: kannalaBrandt.Disconnect(); break;
+        case LensDistortionUsenkoDemmel usenkoDemmel: usenkoDemmel.Disconnect(); break;
+        case LensDistortionLookupTable lookupTable: lookupTable.Disconnect(); break;
+      }
+      m_configuredDistortion = null;
     }
 
     protected override void DisposeNative()
     {
       Autofocuser?.Dispose();
-      ( m_lensDistortion as LensDistortionBrownConrady )?.Disconnect();
+      ( Native as agxSensor.CameraLensSingleElement )?.setLensDistortion( null );
+      DisconnectDistortion();
+      // Lookup maps received from the backend can also exist before native initialization.
+      if ( m_lensDistortion is LensDistortionLookupTable lookupTable )
+        lookupTable.ReleaseOwnedMaps();
     }
 
     internal void Update()
@@ -248,7 +275,10 @@ namespace AGXUnity.Sensor
     public enum LensDistortionModel
     {
       None = 0,
-      BrownConrady = 1
+      BrownConrady = 1,
+      KannalaBrandt = 2,
+      UsenkoDemmel = 3,
+      LookupTable = 4
     }
 
     [Header("Lens")]
@@ -552,10 +582,30 @@ namespace AGXUnity.Sensor
         distortion = profile.Add<AGXLensDistortion>();
       distortion.active = true;
       distortion.hideFlags = HideFlags.NotEditable;
+      var projection = camera.projectionMatrix;
+      distortion.imagePlane.Override( new Vector4( 2.0f / projection.m00, 2.0f / projection.m11,
+                                                  ( projection.m02 - 1.0f ) / projection.m00,
+                                                  ( projection.m12 - 1.0f ) / projection.m11 ) );
+      distortion.rayEnterDirections.Override( null );
       if ( Lens.LensDistortion is LensDistortionBrownConrady brownConrady ) {
         distortion.type.Override( LensDistortionModel.BrownConrady );
         distortion.radialCoefficients.Override( brownConrady.RadialCoefficients );
         distortion.tangentialCoefficients.Override( brownConrady.TangentialCoefficients );
+      }
+      else if ( Lens.LensDistortion is LensDistortionKannalaBrandt kannalaBrandt ) {
+        distortion.type.Override( LensDistortionModel.KannalaBrandt );
+        distortion.fisheyeCoefficients.Override( kannalaBrandt.Coefficients );
+      }
+      else if ( Lens.LensDistortion is LensDistortionUsenkoDemmel usenkoDemmel ) {
+        distortion.type.Override( LensDistortionModel.UsenkoDemmel );
+        distortion.doubleSphereCoefficients.Override( new Vector2( usenkoDemmel.Xi, usenkoDemmel.Alpha ) );
+      }
+      else if ( Lens.LensDistortion is LensDistortionLookupTable lookupTable ) {
+        distortion.type.Override( LensDistortionModel.LookupTable );
+        distortion.rayEnterDirections.Override( lookupTable.RayEnterDirections );
+        var min = lookupTable.ImagePositionDomainMin;
+        var max = lookupTable.ImagePositionDomainMax;
+        distortion.imagePositionDomain.Override( new Vector4( min.x, min.y, max.x, max.y ) );
       }
       else {
         distortion.type.Override( LensDistortionModel.None );

@@ -12,35 +12,54 @@ namespace AGXUnityEditor.Editors
   {
     private static AGXUnity.Sensor.CameraSensor.LensDistortionModel ToDistortionModel( SerializedProperty prop )
     {
-      var selected = AGXUnity.Sensor.CameraSensor.LensDistortionModel.None;
-      if ( prop.boxedValue is AGXUnity.Sensor.LensDistortionBrownConrady )
-        selected = AGXUnity.Sensor.CameraSensor.LensDistortionModel.BrownConrady;
-      return selected;
+      return prop.boxedValue switch {
+        AGXUnity.Sensor.LensDistortionBrownConrady _ => AGXUnity.Sensor.CameraSensor.LensDistortionModel.BrownConrady,
+        AGXUnity.Sensor.LensDistortionKannalaBrandt _ => AGXUnity.Sensor.CameraSensor.LensDistortionModel.KannalaBrandt,
+        AGXUnity.Sensor.LensDistortionUsenkoDemmel _ => AGXUnity.Sensor.CameraSensor.LensDistortionModel.UsenkoDemmel,
+        AGXUnity.Sensor.LensDistortionLookupTable _ => AGXUnity.Sensor.CameraSensor.LensDistortionModel.LookupTable,
+        _ => AGXUnity.Sensor.CameraSensor.LensDistortionModel.None
+      };
     }
 
     public override VisualElement CreatePropertyGUI( SerializedProperty property )
     {
       var container = new VisualElement();
+      var subContainer = new VisualElement();
 
-      var typeSelect = new EnumField( "Lens Distortion", ToDistortionModel(property) );
-      typeSelect.TrackPropertyValue( property, prop => typeSelect.value = ToDistortionModel( prop ) );
+      void RebuildFields()
+      {
+        subContainer.Clear();
+        foreach ( var child in property.FindChildren() )
+          subContainer.Add( new PropertyField( child ) );
+      }
+
+      var typeSelect = new EnumField( "Lens Distortion", ToDistortionModel( property ) );
+      typeSelect.TrackPropertyValue( property, prop => {
+        var model = ToDistortionModel( prop );
+        if ( !Equals( typeSelect.value, model ) ) {
+          typeSelect.SetValueWithoutNotify( model );
+          RebuildFields();
+          subContainer.Bind( property.serializedObject );
+        }
+      } );
       typeSelect.AddUnityAlignment();
 
       typeSelect.RegisterValueChangedCallback( type => {
         var val = (AGXUnity.Sensor.CameraSensor.LensDistortionModel)type.newValue;
-        if ( val == AGXUnity.Sensor.CameraSensor.LensDistortionModel.None )
-          property.boxedValue = null;
-        else if ( val == AGXUnity.Sensor.CameraSensor.LensDistortionModel.BrownConrady )
-          property.boxedValue = new AGXUnity.Sensor.LensDistortionBrownConrady();
+        property.managedReferenceValue = val switch {
+          AGXUnity.Sensor.CameraSensor.LensDistortionModel.BrownConrady => new AGXUnity.Sensor.LensDistortionBrownConrady(),
+          AGXUnity.Sensor.CameraSensor.LensDistortionModel.KannalaBrandt => new AGXUnity.Sensor.LensDistortionKannalaBrandt(),
+          AGXUnity.Sensor.CameraSensor.LensDistortionModel.UsenkoDemmel => new AGXUnity.Sensor.LensDistortionUsenkoDemmel(),
+          AGXUnity.Sensor.CameraSensor.LensDistortionModel.LookupTable => new AGXUnity.Sensor.LensDistortionLookupTable(),
+          _ => null
+        };
         property.serializedObject.ApplyModifiedProperties();
+        RebuildFields();
+        subContainer.Bind( property.serializedObject );
       } );
       container.Add( typeSelect );
 
-      var subContainer = new VisualElement();
-
-      foreach ( var child in property.FindChildren() )
-        subContainer.Add( new PropertyField( child ) );
-
+      RebuildFields();
       subContainer.style.marginLeft = 15;
       container.Add( subContainer );
       return container;
