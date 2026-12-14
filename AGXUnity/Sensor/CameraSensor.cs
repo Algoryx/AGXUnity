@@ -243,8 +243,6 @@ namespace AGXUnity.Sensor
   [HelpURL( "https://us.download.algoryx.se/AGXUnity/documentation/current/editor_interface.html" )]
   [DoNotGenerateCustomEditor]
   [RequireComponent( typeof( Camera ) )]
-  [RequireComponent( typeof( Volume ) )]
-  [RequireComponent( typeof( SphereCollider ) )]
   public class CameraSensor : ScriptComponent, INativeSynchronizer
   {
     public enum LensDistortionModel
@@ -288,6 +286,19 @@ namespace AGXUnity.Sensor
     [NonSerialized]
     private VolumeProfile m_volumeProfile = null;
 
+#if HAS_URP
+    [NonSerialized]
+    private Camera m_renderCamera;
+    [NonSerialized]
+    private UniversalAdditionalCameraData m_cameraData;
+    [NonSerialized]
+    private VolumeStack m_volumeStack;
+    [NonSerialized]
+    private VolumeStack m_previousVolumeStack;
+    [NonSerialized]
+    private VolumeFrameworkUpdateMode m_previousVolumeUpdateMode;
+#endif
+
     public agxSensor.Camera Native { get; private set; }
     public agxSensor.CameraLens NativeLens => Lens.Native;
     public agxSensor.CameraPhotodetector NativePhotodetector => Photodetector.Native;
@@ -306,6 +317,25 @@ namespace AGXUnity.Sensor
       m_outputs.OnChange += SynchronizeNative;
     }
 
+    protected override void OnEnable()
+    {
+      base.OnEnable();
+#if HAS_URP
+      m_renderCamera = CameraComponent;
+      RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+#endif
+    }
+
+    protected override void OnDisable()
+    {
+#if HAS_URP
+      RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+      ReleaseVolumeStack();
+      m_renderCamera = null;
+#endif
+      base.OnDisable();
+    }
+
     public void SynchronizeNative()
     {
       if ( m_isSynchronizingConfiguration )
@@ -321,7 +351,7 @@ namespace AGXUnity.Sensor
         ReconcileIlluminators();
         ReconcileOutputs();
         SynchronizeIlluminatorVisuals();
-        SynchronizeVolume();
+        SynchronizeVolumeProfile();
       }
       finally {
         m_isSynchronizingConfiguration = false;
@@ -492,27 +522,14 @@ namespace AGXUnity.Sensor
       }
     }
 
-    private void SynchronizeVolume()
+    private void SynchronizeVolumeProfile()
     {
-      var volume = GetComponent<Volume>();
-      if ( volume == null )
-        return;
-
       if ( m_volumeProfile == null ) {
         m_volumeProfile = ScriptableObject.CreateInstance<VolumeProfile>();
         m_volumeProfile.name = name + "_VolumeProfile";
         m_volumeProfile.hideFlags = HideFlags.DontSave;
-        // Preserve existing overrides without modifying or sharing their instances.
-        if ( volume.sharedProfile != null ) {
-          foreach ( var component in volume.sharedProfile.components ) {
-            var copy = Instantiate( component );
-            copy.hideFlags |= HideFlags.DontSave;
-            m_volumeProfile.components.Add( copy );
-          }
-        }
       }
 
-      volume.profile = m_volumeProfile;
       var profile = m_volumeProfile;
 #if HAS_URP
       if ( !profile.TryGet( out DepthOfField depthOfField ) )
@@ -546,14 +563,71 @@ namespace AGXUnity.Sensor
 #endif
     }
 
+#if HAS_URP
+    private void OnBeginCameraRendering( ScriptableRenderContext context, Camera camera )
+    {
+      // URP forces scene-volume evaluation in edit mode, regardless of the
+      // camera's update mode. Sensor previews currently render in play mode.
+      if ( camera == m_renderCamera && Application.isPlaying )
+        PrepareVolumeStack();
+    }
+
+    private void PrepareVolumeStack()
+    {
+      if ( GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset ||
+           !VolumeManager.instance.isInitialized )
+        return;
+
+      SynchronizeVolumeProfile();
+      var camera = CameraComponent;
+      if ( m_cameraData == null ) {
+        m_cameraData = camera.GetUniversalAdditionalCameraData();
+        m_previousVolumeUpdateMode = camera.GetVolumeFrameworkUpdateMode();
+        m_previousVolumeStack = m_cameraData.volumeStack;
+      }
+
+      if ( m_volumeStack == null || !m_volumeStack.isValid )
+        m_volumeStack = VolumeManager.instance.CreateStack();
+
+      m_cameraData.volumeStack = m_volumeStack;
+      camera.SetVolumeFrameworkUpdateMode( VolumeFrameworkUpdateMode.ViaScripting );
+      // Blend the environment into this camera's stack before applying its lens.
+      camera.UpdateVolumeStack( m_cameraData );
+      foreach ( var component in m_volumeProfile.components ) {
+        var target = m_volumeStack.GetComponent( component.GetType() );
+        if ( component.active && target != null )
+          component.Override( target, 1.0f );
+      }
+    }
+
+    private void ReleaseVolumeStack()
+    {
+      if ( m_volumeStack != null && m_volumeStack.isValid ) {
+        var manager = VolumeManager.instance;
+        if ( ReferenceEquals( manager.stack, m_volumeStack ) )
+          manager.ResetMainStack();
+        // Dispose before detaching, so URP does not cache this sensor-owned stack.
+        manager.DestroyStack( m_volumeStack );
+      }
+
+      if ( m_cameraData != null ) {
+        if ( ReferenceEquals( m_cameraData.volumeStack, m_volumeStack ) )
+          m_cameraData.volumeStack = m_previousVolumeStack != null && m_previousVolumeStack.isValid ?
+            m_previousVolumeStack : null;
+        var camera = CameraComponent;
+        if ( camera != null && camera.GetVolumeFrameworkUpdateMode() == VolumeFrameworkUpdateMode.ViaScripting )
+          camera.SetVolumeFrameworkUpdateMode( m_previousVolumeUpdateMode );
+      }
+      m_cameraData = null;
+      m_volumeStack = null;
+      m_previousVolumeStack = null;
+    }
+#endif
+
     private void ReleaseVolumeProfile()
     {
       if ( m_volumeProfile == null )
         return;
-
-      var volume = GetComponent<Volume>();
-      if ( volume != null && volume.HasInstantiatedProfile() && volume.profile == m_volumeProfile )
-        volume.profile = null;
 
       foreach ( var component in m_volumeProfile.components )
         CoreUtils.Destroy( component );
@@ -621,6 +695,10 @@ namespace AGXUnity.Sensor
 
     protected override void OnDestroy()
     {
+#if HAS_URP
+      RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+      ReleaseVolumeStack();
+#endif
       m_illuminators.OnChange -= SynchronizeNative;
       m_outputs.OnChange -= SynchronizeNative;
       if ( Simulation.HasInstance ) {
@@ -660,7 +738,6 @@ namespace AGXUnity.Sensor
       foreach ( var illuminator in m_configuredIlluminators )
         illuminator.Flash();
 
-      SynchronizeVolume();
       CameraComponent.Render();
       LastRenderedFrame = Time.frameCount;
     }
