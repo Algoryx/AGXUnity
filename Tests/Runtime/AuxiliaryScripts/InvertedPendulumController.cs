@@ -45,7 +45,7 @@ namespace AGXUnityTesting.Runtime.Aux
         Debug.LogWarning( "Could not find motor input" );
 
       cart = new PDController( 11, 5, 0 );
-      pole = new PDController( 19, 5, 0 );
+      pole = new PDController( 19, 4, 0 );
 
       Simulation.Instance.StepCallbacks.PreStepForward += Pre;
 
@@ -88,6 +88,13 @@ namespace AGXUnityTesting.Runtime.Aux
       raw = -u_cart - u_pole;
 
       motor_input.SendSignal( Math.Clamp( raw, -1000, 1000 ) );
+    }
+
+    protected override void OnDestroy()
+    {
+      if ( Simulation.HasInstance )
+        Simulation.Instance.StepCallbacks.PreStepForward -= Pre;
+      base.OnDestroy();
     }
 
     private void OnGUI()
