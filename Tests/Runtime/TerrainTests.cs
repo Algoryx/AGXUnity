@@ -32,12 +32,8 @@ namespace AGXUnityTesting.Runtime
     [UnitySetUp]
     public IEnumerator SetupTerrainScene()
     {
-      GameObject go = new GameObject("Test terrain");
-
-      unityTerrain = go.AddComponent<Terrain>();
-      unityTerrain.terrainData = new TerrainData();
-      unityTerrain.terrainData.size = new Vector3( 30, 20, 30 );
-      unityTerrain.terrainData.heightmapResolution = 33;
+      unityTerrain = TestUtils.CreateTerrain( "Test terrain", new Vector3( 30, 20, 30 ), 33 );
+      var go = unityTerrain.gameObject;
 
       float [,] heights = new float[33,33];
       for ( int y = 0; y < 33; y++ )
@@ -134,12 +130,8 @@ namespace AGXUnityTesting.Runtime
     [Test]
     public void TestClampedTerrainGivesWarning()
     {
-      GameObject go = new GameObject("Clamped Terrain");
-
-      unityTerrain = go.AddComponent<Terrain>();
-      unityTerrain.terrainData = new TerrainData();
-      unityTerrain.terrainData.size = new Vector3( 30, 10, 30 );
-      unityTerrain.terrainData.heightmapResolution = 33;
+      unityTerrain = TestUtils.CreateTerrain( "Clamped Terrain", new Vector3( 30, 10, 30 ), 33 );
+      var go = unityTerrain.gameObject;
 
       float [,] heights = new float[33,33];
       for ( int y = 0; y < 33; y++ )
@@ -217,12 +209,8 @@ namespace AGXUnityTesting.Runtime
     [UnitySetUp]
     public IEnumerator SetupTerrainScene()
     {
-      GameObject go = new GameObject("Test terrain");
-
-      unityTerrain = go.AddComponent<Terrain>();
-      unityTerrain.terrainData = new TerrainData();
-      unityTerrain.terrainData.size = new Vector3( 30, 20, 30 );
-      unityTerrain.terrainData.heightmapResolution = 33;
+      unityTerrain = TestUtils.CreateTerrain( "Test terrain", new Vector3( 30, 20, 30 ), 33 );
+      var go = unityTerrain.gameObject;
 
       float [,] heights = new float[33,33];
       for ( int y = 0; y < 33; y++ )

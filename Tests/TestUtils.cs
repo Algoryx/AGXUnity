@@ -17,6 +17,14 @@ namespace AGXUnityTesting
 {
   public static class TestUtils
   {
+    public static Terrain CreateTerrain( string name, Vector3 size, int resolution )
+    {
+      var data = new TerrainData { heightmapResolution = resolution, size = size };
+      var gameObject = Terrain.CreateTerrainGameObject( data );
+      gameObject.name = name;
+      return gameObject.GetComponent<Terrain>();
+    }
+
     public static IEnumerator WaitUntilLoaded( Scene sceneToWaitFor )
     {
       if ( !Application.isPlaying )
