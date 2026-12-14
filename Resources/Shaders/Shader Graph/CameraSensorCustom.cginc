@@ -1,5 +1,7 @@
 void undistortedPointBrownConrady_float(float2 uv, float k1, float k2, float k3, float p1, float p2, out float2 distorted)
 {
+    // Brown-Conrady coordinates are relative to the image center.
+    uv -= 0.5;
     float2 p = uv;
     for (int i = 0; i < 10; ++i) {
         float r2 = p.x*p.x + p.y*p.y;
@@ -19,5 +21,5 @@ void undistortedPointBrownConrady_float(float2 uv, float k1, float k2, float k3,
             break;
     }
 
-    distorted = p;
+    distorted = p + 0.5;
 }
