@@ -11,6 +11,9 @@ namespace AGXUnityEditor.Windows
     private CameraSensor m_sensor;
 
     [SerializeField]
+    private int m_sensorInstanceId;
+
+    [SerializeField]
     private int m_selectedOutputIndex = -1;
 
     [SerializeField]
@@ -48,6 +51,9 @@ namespace AGXUnityEditor.Windows
       titleContent = new GUIContent( "Camera Preview" );
       minSize = new Vector2( 440.0f, 320.0f );
       autoRepaintOnSceneChange = true;
+      if ( m_sensor != null )
+        m_sensorInstanceId = m_sensor.GetInstanceID();
+      EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
     }
 
     private void Update()
@@ -63,7 +69,23 @@ namespace AGXUnityEditor.Windows
 
     private void OnDisable()
     {
+      EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
       ReleasePreview();
+    }
+
+    private void OnPlayModeStateChanged( PlayModeStateChange state )
+    {
+      if ( state != PlayModeStateChange.EnteredPlayMode && state != PlayModeStateChange.EnteredEditMode )
+        return;
+
+      // With domain reload disabled, the old wrapper can be destroyed while the
+      // recreated scene component retains its instance ID. Resolve the live wrapper.
+      m_sensor = EditorUtility.InstanceIDToObject( m_sensorInstanceId ) as CameraSensor;
+      m_selectedOutput = null;
+      m_nextPreviewUpdate = 0.0;
+      ReleasePreview();
+      ValidateOutputSelection();
+      Repaint();
     }
 
     private void OnInspectorUpdate()
@@ -78,7 +100,7 @@ namespace AGXUnityEditor.Windows
         var sensor = (CameraSensor)EditorGUILayout.ObjectField( m_sensor, typeof( CameraSensor ), true,
                                                                GUILayout.MinWidth( 80.0f ),
                                                                GUILayout.ExpandWidth( true ) );
-        if ( sensor != m_sensor )
+        if ( !ReferenceEquals( sensor, m_sensor ) )
           SetSensor( sensor );
       }
 
@@ -190,9 +212,10 @@ namespace AGXUnityEditor.Windows
 
     private void SetSensor( CameraSensor sensor )
     {
-      if ( m_sensor == sensor )
+      if ( ReferenceEquals( m_sensor, sensor ) )
         return;
       m_sensor = sensor;
+      m_sensorInstanceId = sensor != null ? sensor.GetInstanceID() : 0;
       SelectOutput( -1 );
     }
 
