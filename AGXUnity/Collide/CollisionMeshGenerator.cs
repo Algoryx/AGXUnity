@@ -275,7 +275,7 @@ namespace AGXUnity.Collide
       var reductionEnabled = options != null && options.ReductionEnabled;
       var orgNumVertices = merger.Vertices.Count;
       if ( reductionEnabled )
-        merger.Reduce( options.ReductionRatio, options.ReductionAggressiveness );
+        merger.Reduce( options.ReductionRatio );
 
       if ( merger.Vertices.Count == 0 ) {
         if ( reductionEnabled && orgNumVertices > 0 )

@@ -112,22 +112,6 @@ namespace AGXUnity.Collide
     }
 
     /// <summary>
-    /// Lower is faster and higher is better decimation. Valid range is [0.01,..].
-    /// Default: 7.0
-    /// </summary>
-    public float ReductionAggressiveness
-    {
-      get { return m_reductionAggressiveness; }
-      set
-      {
-        if ( Utils.Math.Approximately( m_reductionAggressiveness, value ) )
-          return;
-
-        m_reductionAggressiveness = Utils.Math.ClampAbove( value, 1.0E-2f );
-      }
-    }
-
-    /// <summary>
     /// Convex decomposition - resolution parameter [20, 400]. Default: 50.
     /// </summary>
     [InspectorGroupBegin( Name = "Convex Decomposition" )]
@@ -153,7 +137,6 @@ namespace AGXUnity.Collide
       m_mergeNearbyEnabled = false;
       m_mergeNearbyDistance = 1E-3f;
       m_reductionRatio = 0.5f;
-      m_reductionAggressiveness = 7.0f;
       m_elementResolutionPerAxis = 50;
     }
 
@@ -172,9 +155,6 @@ namespace AGXUnity.Collide
 
     [SerializeField]
     private float m_reductionRatio = 0.5f;
-
-    [SerializeField]
-    private float m_reductionAggressiveness = 7.0f;
 
     [SerializeField]
     private int m_elementResolutionPerAxis = 50;

@@ -75,6 +75,9 @@ namespace AGXUnity.IO.OpenPLX
     public SavedPrefabLocalData PrefabLocalData { get; set; } = null;
     public agxopenplx.AgxCache AgxCache { get; } = new agxopenplx.AgxCache();
 
+    // The import context owns the data referenced by blob-backed geometry.
+    internal openplx.Core.Api.OpenPlxContext ImportContext { get; set; }
+
     public Dictionary<openplx.Physics.Geometries.ContactGeometry, Collide.Shape> GeometryCache { get; } = new Dictionary<openplx.Physics.Geometries.ContactGeometry, Collide.Shape>();
     public Dictionary<openplx.Core.Object, RigidBody> BodyCache { get; } = new Dictionary<openplx.Core.Object, RigidBody>();
     public Dictionary<openplx.Physics.System, GameObject> SystemCache { get; } = new Dictionary<openplx.Physics.System, GameObject>();

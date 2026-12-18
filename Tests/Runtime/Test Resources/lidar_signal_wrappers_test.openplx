@@ -1,0 +1,83 @@
+LidarWrapperFixture is Physics3D.System:
+  connector is Physics3D.Interactions.MateConnector
+
+  lidar is Sensors.PulsedLidarLogic:
+    mate_connector_attachment: connector
+    wavelength: 865
+    ray_source becomes Sensors.Optics.HorizontalSweepRaySource:
+      frequency: 10
+      horizontal_fov: Math.Vec2.from_xy(-Math.PI / 4, Math.PI / 4)
+      vertical_fov: Math.Vec2.from_xy(0, 0)
+      horizontal_resolution: 16
+      vertical_resolution: 1
+
+  # One nested flexible array, unwrapped to float[].
+  distances is Sensors.Signals.LidarOutput:
+    source: lidar
+    fields: [Sensors.Signals.LidarOutputField.Distance_F32]
+
+  # One nested flexible array of packed 28-byte records, in this exact order:
+  #   position3d: three floats (x, y, z), timestamp: double,
+  #   distance: float, is_hit: int.
+  # Use public fields and StructLayout(LayoutKind.Sequential, Pack = 1).
+  # Read with OutputWrapper<LidarSample[]> or reuse storage with ReadInto().
+  samples is Sensors.Signals.LidarOutput:
+    source: lidar
+    fields: [
+      Sensors.Signals.LidarOutputField.Position3D_F32,
+      Sensors.Signals.LidarOutputField.TimeStamp_F64,
+      Sensors.Signals.LidarOutputField.Distance_F32,
+      Sensors.Signals.LidarOutputField.IsHit_I32
+    ]
+
+LidarSignalTestTarget is Physics3D.Bodies.RigidBody:
+  is_dynamic: false
+  geometry is Physics3D.Geometries.Box:
+    size: Math.Vec3.from_xyz(1, 1, 2)
+
+# Keep this model last so it is imported by default.
+LidarSignalWrapperTestScene is Physics3D.System:
+  floor is LidarSignalTestTarget:
+    kinematics.local_transform.position: Math.Vec3.from_xyz(7, 0, -0.25)
+    geometry.size: Math.Vec3.from_xyz(18, 16, 0.5)
+
+  near_target is LidarSignalTestTarget:
+    kinematics.local_transform.position: Math.Vec3.from_xyz(4, 0, 1)
+
+  left_target is LidarSignalTestTarget:
+    kinematics.local_transform.position: Math.Vec3.from_xyz(7, 3, 1.5)
+    geometry.size: Math.Vec3.from_xyz(1.5, 1.5, 3)
+
+  right_target is LidarSignalTestTarget:
+    kinematics.local_transform.position: Math.Vec3.from_xyz(10, -3, 1)
+    geometry.size: Math.Vec3.from_xyz(2, 2, 2)
+
+  back_wall is LidarSignalTestTarget:
+    kinematics.local_transform.position: Math.Vec3.from_xyz(14, 0, 1.5)
+    geometry.size: Math.Vec3.from_xyz(0.5, 14, 3)
+
+  sensor_frame is Physics3D.Interactions.MateConnector:
+    position: Math.Vec3.from_xyz(0, 0, 1.5)
+
+  lidar is Sensors.PulsedLidarLogic:
+    mate_connector_attachment: sensor_frame
+    wavelength: 865
+    ray_source becomes Sensors.Optics.HorizontalSweepRaySource:
+      frequency: 60
+      horizontal_fov: Math.Vec2.from_xy(-Math.PI, Math.PI)
+      vertical_fov: Math.Vec2.from_xy(-Math.PI / 18, Math.PI / 18)
+      horizontal_resolution: 180
+      vertical_resolution: 5
+
+  samples_output is Sensors.Signals.LidarOutput:
+    source: lidar
+    fields: [
+      Sensors.Signals.LidarOutputField.Position3D_F32,
+      Sensors.Signals.LidarOutputField.TimeStamp_F64,
+      Sensors.Signals.LidarOutputField.Distance_F32,
+      Sensors.Signals.LidarOutputField.IsHit_I32
+    ]
+
+  controls is Physics.Signals.SignalInterface:
+    enable: true
+    samples is Sensors.Signals.LidarOutput reference: samples_output

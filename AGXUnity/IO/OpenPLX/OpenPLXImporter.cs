@@ -157,6 +157,7 @@ namespace AGXUnity.IO.OpenPLX
             ErrorReporter( error );
       }
       else if ( data != null ) {
+        data.ImportContext = context;
         foreach ( var dep in FindDependencies( loadedObj, context ) )
           data.RegisteredDocuments.Add( dep );
       }

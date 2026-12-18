@@ -1,0 +1,50 @@
+SignalBody is Physics3D.Bodies.RigidBody:
+  geometry is Physics3D.Geometries.Box:
+    size: Math.Vec3.from_xyz(0.1, 0.1, 0.1)
+  is_dynamic: false
+
+StandaloneScene is Physics3D.System:
+  body is SignalBody
+  command is Physics3D.Signals.LinearVelocity3DInput:
+    source: body
+  value is Physics3D.Signals.LinearVelocity3DOutput:
+    source: body
+
+trait DriveControls:
+  controls is Physics.Signals.SignalInterface:
+    enable: true
+    command is Physics3D.Signals.LinearVelocity3DInput reference: linear_input
+    value is Physics3D.Signals.LinearVelocity3DOutput reference: linear_output
+
+trait ExtraTelemetry:
+  controls.direct_attitude is Physics.Signals.Output: angular_output
+
+trait AttitudeControls:
+  attitude is Physics.Signals.SignalInterface:
+    enable: false
+    command is Physics3D.Signals.AngularVelocity3DInput reference: angular_input
+    value is Physics3D.Signals.AngularVelocity3DOutput reference: angular_output
+    shared_command is Physics3D.Signals.LinearVelocity3DInput reference: linear_input
+    shared_value is Physics3D.Signals.LinearVelocity3DOutput reference: linear_output
+
+SignalBlock is Physics3D.System:
+  with DriveControls
+  with ExtraTelemetry
+  with AttitudeControls
+
+  body is SignalBody
+  linear_input is Physics3D.Signals.LinearVelocity3DInput:
+    source: body
+  linear_output is Physics3D.Signals.LinearVelocity3DOutput:
+    source: body
+    enabled: false
+  angular_input is Physics3D.Signals.AngularVelocity3DInput:
+    source: body
+  angular_output is Physics3D.Signals.AngularVelocity3DOutput:
+    source: body
+  position is Physics3D.Signals.Position3DOutput:
+    source: body
+
+MultiInterfaceScene is SignalBlock:
+  nested is SignalBlock:
+    body.kinematics.local_transform.position: Math.Vec3.from_xyz(2, 0, 0)

@@ -2,7 +2,9 @@ using agxopenplx;
 using AGXUnity.Rendering;
 using AGXUnity.Utils;
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace AGXUnity.IO.OpenPLX
@@ -83,6 +85,9 @@ namespace AGXUnity.IO.OpenPLX
       else
         go = Data.CreateOpenPLXObject( node.getName() );
 
+      if ( go == null )
+        return null;
+
       Utils.MapLocalTransform( go.transform, node.local_transform() );
 
       foreach ( var subnode in node.getValues<openplx.Visuals.Node>() )
@@ -112,6 +117,7 @@ namespace AGXUnity.IO.OpenPLX
           openplx.Visuals.Geometries.Cylinder cyl => GameObject.CreatePrimitive( PrimitiveType.Cylinder ),
           openplx.Visuals.Geometries.ExternalTriMeshGeometry etmg => MapExternalTriMesh( etmg ),
           openplx.Visuals.Geometries.Base64TriMeshGeometry itmg => MapBase64TriMesh( itmg ),
+          openplx.Visuals.Geometries.BlobTriMeshGeometry btmg => MapBlobTriMesh( btmg ),
           openplx.Visuals.Geometries.ConvexMesh cm => MapConvex( cm ),
           openplx.Visuals.Geometries.Sphere sphere => GameObject.CreatePrimitive( PrimitiveType.Sphere ),
           _ => null
@@ -133,8 +139,10 @@ namespace AGXUnity.IO.OpenPLX
       }
 
       if ( go == null ) {
-        // TODO: ExternalTriMeshes can fail if their paths are not valid dont report them as unimplemented.
-        if ( visual is openplx.Visuals.Geometries.ExternalTriMeshGeometry )
+        // The mesh loaders report invalid input themselves.
+        if ( visual is openplx.Visuals.Geometries.ExternalTriMeshGeometry or
+                       openplx.Visuals.Geometries.Base64TriMeshGeometry or
+                       openplx.Visuals.Geometries.BlobTriMeshGeometry )
           return null;
 
         return Utils.ReportUnimplemented<GameObject>( visual, Data );
@@ -602,103 +610,136 @@ namespace AGXUnity.IO.OpenPLX
       return go;
     }
 
-    GameObject MapBase64TriMesh( openplx.Visuals.Geometries.Base64TriMeshGeometry objGeom )
+    GameObject MapBase64TriMesh( openplx.Visuals.Geometries.Base64TriMeshGeometry geometry )
     {
-      GameObject go = Data.CreateGameObject();
+      using var attributes = geometry.attributes();
+      return MapEncodedTriMesh( geometry, geometry.numVertices(), geometry.numIndices(),
+                                attributes.Select( attribute => (attribute.type(),
+                                  new Func<byte[]>( () => Convert.FromBase64String( attribute.data() ) )) ),
+                                Convert.FromBase64String( geometry.indexData() ) );
+    }
 
-      var mf = go.AddComponent<MeshFilter>();
-      var mr = go.AddComponent<MeshRenderer>();
+    GameObject MapBlobTriMesh( openplx.Visuals.Geometries.BlobTriMeshGeometry geometry )
+    {
+      using var store = Data.ImportContext?.getBlobStore();
+      using var indexHandle = geometry.indexData();
+      using var attributes = geometry.attributes();
+      return MapEncodedTriMesh( geometry, geometry.numVertices(), geometry.numIndices(),
+                                attributes.Select( attribute => (attribute.type(), new Func<byte[]>( () => {
+                                  using var handle = attribute.data();
+                                  return ReadBlob( store, handle );
+                                } )) ),
+                                ReadBlob( store, indexHandle ) );
+    }
 
-      var mesh = new UnityEngine.Mesh();
-      mesh.name = objGeom.getName() + "_mesh";
-      Data.MappedMeshes.Add( mesh );
+    private static byte[] ReadBlob( openplx.BlobStore store, openplx.BlobHandle handle )
+    {
+      if ( store == null || handle == null || !store.contains( handle ) )
+        return null;
 
-      var numVertices = objGeom.numVertices();
-      var numIndices = objGeom.numIndices();
+      using var blob = store.getAsDetachedBlob( handle );
+      if ( blob == null || blob.getSize() > int.MaxValue )
+        return null;
 
-      bool hasPositions = false, hasNormals = false;
-      int uvSet = 0;
+      var bytes = new byte[ (int)blob.getSize() ];
+      if ( bytes.Length > 0 ) {
+        var source = SWIGTYPE_p_void.getCPtr( blob.getData() ).Handle;
+        if ( source == IntPtr.Zero )
+          return null;
+        Marshal.Copy( source, bytes, 0, bytes.Length );
+      }
+      return bytes;
+    }
 
-      var attrTypes = new openplx.Visuals.Geometries.VertexAttributeType();
-      foreach ( var attr in objGeom.attributes() ) {
-        if ( attr.type() == attrTypes.Position() ) {
-          if ( hasPositions )
-            continue; // TODO: Warn
-          var vertexBytes = Convert.FromBase64String(attr.data());
-          if ( vertexBytes.Length / sizeof( float ) / 3.0f != numVertices ) {
-            var errorData = BaseError.CreateErrorData(attr);
-            Data.ReportError( new agxopenplx.MeshAttributeVertexCountMismatch( errorData.fromLine, errorData.fromColumn, errorData.toLine, errorData.toColumn, errorData.sourceID, objGeom, attr ) );
-            continue;
-          }
+    private GameObject MapEncodedTriMesh( openplx.Visuals.Geometries.TriMeshGeometry geometry,
+                                          long numVertices, long numIndices,
+                                          IEnumerable<(long Type, Func<byte[]> Read)> attributes,
+                                          byte[] indexBytes )
+    {
+      const int vectorStride = 3 * sizeof( float );
+      if ( numVertices <= 0 || numVertices > int.MaxValue / vectorStride ||
+           numIndices <= 0 || numIndices > int.MaxValue / sizeof( int ) || numIndices % 3 != 0 ||
+           indexBytes == null || indexBytes.Length != numIndices * sizeof( int ) )
+        return ReportInvalidEncodedMesh( geometry );
 
-          var vertices = new Vector3[numVertices];
-          for ( int i = 0; i < numVertices; i++ ) {
-            vertices[ i ].x = -BitConverter.ToSingle( vertexBytes, i * 3 * sizeof( float ) );
-            vertices[ i ].y =  BitConverter.ToSingle( vertexBytes, ( i * 3 + 1 ) * sizeof( float ) );
-            vertices[ i ].z =  BitConverter.ToSingle( vertexBytes, ( i * 3 + 2 ) * sizeof( float ) );
-          }
-          mesh.vertices = vertices;
-          hasPositions = true;
+      Vector3[] vertices = null, normals = null;
+      var uvSets = new List<Vector2[]>();
+      using var types = new openplx.Visuals.Geometries.VertexAttributeType();
+      var positionType = types.Position();
+      var normalType = types.Normal();
+      var uvType = types.UV();
+      foreach ( var (type, read) in attributes ) {
+        if ( ( type != positionType && type != normalType && type != uvType ) ||
+             ( type == positionType && vertices != null ) ||
+             ( type == normalType && normals != null ) )
+          continue;
+
+        var bytes = read();
+        if ( bytes == null || bytes.Length != numVertices * vectorStride )
+          return ReportInvalidEncodedMesh( geometry );
+
+        if ( type == uvType ) {
+          var uvs = new Vector2[ numVertices ];
+          for ( int i = 0; i < uvs.Length; ++i )
+            uvs[ i ] = new Vector2( BitConverter.ToSingle( bytes, i * vectorStride ),
+                                    BitConverter.ToSingle( bytes, i * vectorStride + sizeof( float ) ) );
+          uvSets.Add( uvs );
         }
-        else if ( attr.type() == attrTypes.Normal() ) {
-          if ( hasNormals )
-            continue; // TODO: Warn;
-
-          var normalBytes = Convert.FromBase64String(attr.data());
-          if ( normalBytes.Length / sizeof( float ) / 3.0f != numVertices ) {
-            var errorData = BaseError.CreateErrorData(attr);
-            Data.ReportError( new agxopenplx.MeshAttributeVertexCountMismatch( errorData.fromLine, errorData.fromColumn, errorData.toLine, errorData.toColumn, errorData.sourceID, objGeom, attr ) );
-            continue;
-          }
-          var normals = new Vector3[numVertices];
-          for ( int i = 0; i < numVertices; i++ ) {
-            normals[ i ].x = -BitConverter.ToSingle( normalBytes, i * 3 * sizeof( float ) );
-            normals[ i ].y =  BitConverter.ToSingle( normalBytes, ( i * 3 + 1 ) * sizeof( float ) );
-            normals[ i ].z =  BitConverter.ToSingle( normalBytes, ( i * 3 + 2 ) * sizeof( float ) );
-          }
-          mesh.normals = normals;
-        }
-        else if ( attr.type() == attrTypes.UV() ) {
-          var uvBytes = Convert.FromBase64String(attr.data());
-          if ( uvBytes.Length / sizeof( float ) / 3.0f != numVertices ) {
-            var errorData = BaseError.CreateErrorData(attr);
-            Data.ReportError( new agxopenplx.MeshAttributeVertexCountMismatch( errorData.fromLine, errorData.fromColumn, errorData.toLine, errorData.toColumn, errorData.sourceID, objGeom, attr ) );
-            continue;
-          }
-          var uvs = new Vector2[numVertices];
-          for ( int i = 0; i < numVertices; i++ ) {
-            uvs[ i ].x = BitConverter.ToSingle( uvBytes, i * 3 * sizeof( float ) );
-            uvs[ i ].y = BitConverter.ToSingle( uvBytes, ( i * 3 + 1 ) * sizeof( float ) );
-          }
-          mesh.SetUVs( uvSet++, uvs );
+        else {
+          var vectors = new Vector3[ numVertices ];
+          for ( int i = 0; i < vectors.Length; ++i )
+            vectors[ i ] = new Vector3( -BitConverter.ToSingle( bytes, i * vectorStride ),
+                                         BitConverter.ToSingle( bytes, i * vectorStride + sizeof( float ) ),
+                                         BitConverter.ToSingle( bytes, i * vectorStride + 2 * sizeof( float ) ) );
+          if ( type == positionType )
+            vertices = vectors;
+          else
+            normals = vectors;
         }
       }
 
-      var indexBytes = Convert.FromBase64String(objGeom.indexData());
+      if ( vertices == null )
+        return ReportInvalidEncodedMesh( geometry );
 
-      if ( !hasPositions || indexBytes.Length / sizeof( Int32 ) != numIndices ) {
-        var errorData = BaseError.CreateErrorData(objGeom);
-        Data.ReportError( new agxopenplx.InvalidBase64Mesh( errorData.fromLine, errorData.fromColumn, errorData.toLine, errorData.toColumn, errorData.sourceID, objGeom ) );
+      var indices = new int[ numIndices ];
+      for ( int i = 0; i < indices.Length; i += 3 ) {
+        for ( int corner = 0; corner < 3; ++corner ) {
+          int index = BitConverter.ToInt32( indexBytes, ( i + 2 - corner ) * sizeof( int ) );
+          if ( index < 0 || index >= numVertices )
+            return ReportInvalidEncodedMesh( geometry );
+          indices[ i + corner ] = index;
+        }
       }
 
-      var indices = new int[numIndices];
-      for ( int i = 0; i < numIndices; i += 3 ) {
-        indices[ i ] = BitConverter.ToInt32( indexBytes, ( i + 2 ) * sizeof( int ) );
-        indices[ i + 1 ] = BitConverter.ToInt32( indexBytes, ( i + 1 ) * sizeof( int ) );
-        indices[ i + 2 ] = BitConverter.ToInt32( indexBytes, i * sizeof( int ) );
-      }
-
+      var mesh = new UnityEngine.Mesh { name = geometry.getName() + "_mesh" };
       if ( numVertices > ushort.MaxValue )
         mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+      mesh.vertices = vertices;
+      if ( normals != null )
+        mesh.normals = normals;
+      for ( int i = 0; i < uvSets.Count; ++i )
+        mesh.SetUVs( i, uvSets[ i ] );
       mesh.triangles = indices;
-
-      mf.mesh = mesh;
-
-      // TODO: Add detailed option for visual mesh hiding
       if ( Options.HideVisualMeshesInHierarchy )
         mesh.hideFlags = HideFlags.HideInHierarchy;
+      Data.MappedMeshes.Add( mesh );
 
+      var go = Data.CreateGameObject();
+      go.AddComponent<MeshFilter>().sharedMesh = mesh;
+      go.AddComponent<MeshRenderer>();
       return go;
+    }
+
+    private GameObject ReportInvalidEncodedMesh( openplx.Visuals.Geometries.TriMeshGeometry geometry )
+    {
+      var error = BaseError.CreateErrorData( geometry );
+      if ( geometry is openplx.Visuals.Geometries.Base64TriMeshGeometry base64 )
+        Data.ReportError( new InvalidBase64Mesh( error.fromLine, error.fromColumn, error.toLine, error.toColumn,
+                                                  error.sourceID, base64 ) );
+      else
+        Data.ReportError( new InvalidBlobMesh( error.fromLine, error.fromColumn, error.toLine, error.toColumn,
+                                                error.sourceID ) );
+      return null;
     }
 
     GameObject MapConvex( openplx.Visuals.Geometries.ConvexMesh convex )

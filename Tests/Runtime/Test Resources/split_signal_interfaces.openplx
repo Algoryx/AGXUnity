@@ -1,0 +1,69 @@
+WrapperTestBody is Physics3D.Bodies.RigidBody:
+  geometry is Physics3D.Geometries.Box:
+    size: Math.Vec3.from_xyz(0.3, 0.5, 0.7)
+
+  connector is Physics3D.Interactions.MateConnector
+
+SignalWrapperTestScene is Physics3D.System:
+  box is WrapperTestBody:
+    is_dynamic: false
+    kinematics.local_transform.position: Math.Vec3.from_xyz(2, 0, 1)
+
+  linear_velocity_input is Physics3D.Signals.LinearVelocity3DInput:
+    source: box
+  linear_velocity_output is Physics3D.Signals.LinearVelocity3DOutput:
+    source: box
+
+  angular_velocity_input is Physics3D.Signals.AngularVelocity3DInput:
+    source: box
+  angular_velocity_output is Physics3D.Signals.AngularVelocity3DOutput:
+    source: box
+
+  position_output is Physics3D.Signals.Position3DOutput:
+    source: box
+
+  rotor is WrapperTestBody
+
+  world_connector is Physics3D.Interactions.MateConnector
+
+  hinge is Physics3D.Interactions.Hinge:
+    connectors: [world_connector, rotor.connector]
+
+  motor is Physics3D.Interactions.RotationalVelocityMotor:
+    connectors: hinge.connectors
+    target_speed: 0.5
+
+  motor_speed_input is Physics.Signals.AngularVelocity1DInput:
+    source: motor
+    initial_value: 0.5
+  motor_speed_output is Physics.Signals.AngularVelocity1DOutput:
+    source: motor
+
+  torque_range_input is Physics.Signals.TorqueRangeInput:
+    source: motor
+  torque_range_output is Physics.Signals.TorqueRangeOutput:
+    source: motor
+
+  controls is Physics.Signals.SignalInterface:
+    enable: true
+
+    set_motor_speed is Physics.Signals.AngularVelocity1DInput reference: motor_speed_input
+
+    set_linear_velocity is Physics3D.Signals.LinearVelocity3DInput reference: linear_velocity_input
+
+    set_angular_velocity is Physics3D.Signals.AngularVelocity3DInput reference: angular_velocity_input
+
+    set_torque_range is Physics.Signals.TorqueRangeInput reference: torque_range_input
+
+  outputs is Physics.Signals.SignalInterface:
+    enable: true
+
+    motor_speed is Physics.Signals.AngularVelocity1DOutput reference: motor_speed_output
+
+    linear_velocity is Physics3D.Signals.LinearVelocity3DOutput reference: linear_velocity_output
+
+    angular_velocity is Physics3D.Signals.AngularVelocity3DOutput reference: angular_velocity_output
+
+    position is Physics3D.Signals.Position3DOutput reference: position_output
+
+    torque_range is Physics.Signals.TorqueRangeOutput reference: torque_range_output

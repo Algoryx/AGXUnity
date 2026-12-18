@@ -58,7 +58,7 @@ namespace AGXUnity.Utils
       return true;
     }
 
-    public bool Reduce( float reductionRatio, float reductionAggressiveness )
+    public bool Reduce( float reductionRatio )
     {
       if ( m_vertices.Count == 0 )
         return false;
@@ -69,8 +69,7 @@ namespace AGXUnity.Utils
                                            Indices,
                                            reducedVertices,
                                            reducedIndices,
-                                           reductionRatio,
-                                           reductionAggressiveness ) is var success ) {
+                                           reductionRatio ) is var success ) {
         m_vertices = reducedVertices;
         m_indices = reducedIndices;
       }
@@ -80,8 +79,7 @@ namespace AGXUnity.Utils
 
     public bool Reduce( agx.Vec3Vector vertices,
                         agx.UInt32Vector indices,
-                        float reductionRatio,
-                        float reductionAggressiveness )
+                        float reductionRatio )
     {
       if ( vertices.Count < 3 || ( indices.Count % 3 ) != 0 )
         return false;
@@ -89,7 +87,7 @@ namespace AGXUnity.Utils
       m_vertices = vertices;
       m_indices = indices;
 
-      return Reduce( reductionRatio, reductionAggressiveness );
+      return Reduce( reductionRatio );
     }
 
     public void Add( Vector3 v1, Vector3 v2, Vector3 v3 )
