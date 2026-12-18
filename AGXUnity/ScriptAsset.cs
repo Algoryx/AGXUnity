@@ -21,9 +21,9 @@ namespace AGXUnity
   public abstract class ScriptAsset : ScriptableObject, IPropertySynchronizable, ISerializationCallbackReceiver
   {
     // 2 - Move to using stiffness + attenuation in track properties
-    private const int CurrentSerializationVersion = 2;
+    // 3 - Migrate damping into attenuation
+    private const int CurrentSerializationVersion = 3;
 
-    // Serialization version is currently unused
     [SerializeField]
     [HideInInspector]
     protected int m_serializationVersion = -1;
