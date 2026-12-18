@@ -35,7 +35,7 @@ protected override bool Initialize()
 }
 ```
 
-Once initialization succeeds, subsequent calls to `GetInitialized<T>()` return the initialized component without calling `Initialize()` again. An initialization attempt that returns `false` can be retried, so clean up any partially created resources before reporting failure.
+Once initialization succeeds, subsequent calls to `GetInitialized<T>()` return the initialized component without calling `Initialize()` again. An initialization attempt that returns `false` mean that the component failed to initialize (usually due to invalid configuration). Using a component which has failed to initialize is not supported.
 
 For new components, explicitly synchronize the stored configuration after creating native objects. `ScriptComponent` also runs the legacy property synchronizer after successful initialization, but new components should use the workflow described in [Properties and synchronization](#properties-and-synchronization).
 

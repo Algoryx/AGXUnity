@@ -146,6 +146,10 @@ namespace AGXUnityEditor.IO
       if ( m_roots.Count > 0 )
         throw new AGXUnity.Exception( "Calling InputAGXFileTree::Parse multiple times is not supported." );
 
+      if ( agxSensor.Camera.findAll( simulation ).Count > 0 )
+        Debug.LogWarning( "Camera sensors in .agx files are not supported by the Unity importer and will be omitted. " +
+                          "Import optical camera configuration from OpenPLX, or add a CameraSensor manually." );
+
       // RigidBody nodes.
       foreach ( var nativeRb in simulation.getRigidBodies() ) {
         if ( !IsValid( nativeRb.get() ) )

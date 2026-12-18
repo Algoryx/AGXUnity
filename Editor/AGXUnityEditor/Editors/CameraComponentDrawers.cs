@@ -73,7 +73,7 @@ namespace AGXUnityEditor.Editors
     public override VisualElement CreatePropertyGUI( SerializedProperty property )
     {
       var container = new VisualElement();
-      container.Add( new PropertyField( property.FindPropertyRelative( nameof( AGXUnity.Sensor.CameraAutofocuser.AutofocusMode ) ) ) );
+      container.Add( new PropertyField( property.FindPropertyRelative( "m_autofocusMode" ) ) );
       container.Add( new PropertyField( property.FindPropertyRelative( "m_minimumFocusDistance" ) ) );
       return container;
     }

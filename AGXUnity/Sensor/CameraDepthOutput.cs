@@ -18,13 +18,19 @@ namespace AGXUnity.Sensor
     /// </summary>
     public readonly struct CapturedFrame
     {
+      /// <summary>Read-only packed 32-bit words. Channel data may span words and may be overwritten by the next capture.</summary>
       public ReadOnlyMemory<uint> Data { get; }
+      /// <summary>Image width and height in pixels, each clamped to at least one. Changing dimensions may replace owned buffers.</summary>
       public Vector2Int Resolution { get; }
+      /// <summary>Number of output channels; color outputs clamp to [1, 4], depth outputs always have one.</summary>
       public uint ChannelCount { get; }
+      /// <summary>Storage type of each output channel. Changes can replace the native output and invalidate previously captured data.</summary>
       public agxSensor.CameraDepthOutput.ChannelType ChannelType { get; }
+      /// <summary>Capture time in simulation seconds.</summary>
       public double TimeStamp { get; }
       /// <summary>Distance in meters represented by one captured depth unit.</summary>
       public float DepthUnit { get; }
+      /// <summary>Whether this view contains a completed capture.</summary>
       public bool IsValid => !Data.IsEmpty;
 
       public CapturedFrame( ReadOnlyMemory<uint> data, Vector2Int resolution, uint channelCount,
@@ -45,6 +51,7 @@ namespace AGXUnity.Sensor
       }
     }
 
+    /// <summary>Most recent completed capture; invalid before the first capture or after reconfiguration/disposal. Copy data that must outlive the next capture.</summary>
     public CapturedFrame LatestFrame { get; private set; }
 
     private ComputeBuffer OutputBuffer;
@@ -107,6 +114,7 @@ namespace AGXUnity.Sensor
     [SerializeField]
     [Tooltip( "Output image resolution." )]
     private Vector2Int m_resolution = new Vector2Int( 128, 128 );
+    /// <summary>Image width and height in pixels, each clamped to at least one. Changing dimensions may replace owned buffers.</summary>
     public Vector2Int Resolution
     {
       get => m_resolution;
@@ -115,11 +123,14 @@ namespace AGXUnity.Sensor
                                   this );
     }
 
+    /// <summary>Number of output channels; color outputs clamp to [1, 4], depth outputs always have one.</summary>
     public uint ChannelCount => 1;
 
     [SerializeField]
+    [Tooltip( "Storage type of each output channel. Changes can replace the native output and invalidate previously captured data." )]
     private agxSensor.CameraDepthOutput.ChannelType m_channelType = agxSensor.CameraDepthOutput.ChannelType.U16;
 
+    /// <summary>Storage type of each output channel. Changes can replace the native output and invalidate previously captured data.</summary>
     public agxSensor.CameraDepthOutput.ChannelType ChannelType
     {
       get => m_channelType;
@@ -130,6 +141,7 @@ namespace AGXUnity.Sensor
     [Min( 0.000001f )]
     [Tooltip( "Distance in meters represented by one output unit." )]
     private float m_depthUnit = 0.001f;
+    /// <summary>Meters represented by one output unit, clamped to at least 0.000001.</summary>
     public float DepthUnit
     {
       get => m_depthUnit;
@@ -139,8 +151,10 @@ namespace AGXUnity.Sensor
     [NonSerialized] private RenderTexture m_depthTexture;
 
     [SerializeField]
+    [Tooltip( "Relative illuminance interval accepted by the output. Infinite bounds disable the corresponding limit." )]
     private Vector2 m_illuminanceCutoff = new Vector2( float.NegativeInfinity, float.PositiveInfinity );
 
+    /// <summary>Relative illuminance interval accepted by the output. Infinite bounds disable the corresponding limit.</summary>
     public Vector2 IlluminanceCutoff
     {
       get => m_illuminanceCutoff;
@@ -148,7 +162,9 @@ namespace AGXUnity.Sensor
     }
 
     [SerializeField]
+    [Tooltip( "Whether to capture continuously at the configured simulation-time framerate; otherwise request captures manually." )]
     private bool m_constantCapture = false;
+    /// <summary>Whether to capture continuously at the configured simulation-time framerate; otherwise request captures manually.</summary>
     public bool ConstantCapture
     {
       get => m_constantCapture;
@@ -157,7 +173,9 @@ namespace AGXUnity.Sensor
 
     [SerializeField]
     [Min( 0.0f )]
+    [Tooltip( "Target captures per simulation second. Positive changed values enable continuous capture; zero selects manual capture without forgetting the previous positive rate." )]
     private float m_framerate = 50.0f;
+    /// <summary>Target captures per simulation second. Positive changed values enable continuous capture; zero selects manual capture without forgetting the previous positive rate.</summary>
     public float Framerate
     {
       get => m_framerate;

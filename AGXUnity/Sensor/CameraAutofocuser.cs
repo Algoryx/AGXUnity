@@ -21,7 +21,16 @@ namespace AGXUnity.Sensor
     }
 
     [SerializeField]
-    public Mode AutofocusMode = Mode.Progressive;
+    [UnityEngine.Serialization.FormerlySerializedAs( "AutofocusMode" )]
+    [Tooltip( "Instant focus snaps to the measured distance; Progressive focus approaches it over successive Unity frames." )]
+    private Mode m_autofocusMode = Mode.Progressive;
+
+    /// <summary>Instant focus snaps to the measured distance; Progressive focus approaches it over successive Unity frames.</summary>
+    public Mode AutofocusMode
+    {
+      get => m_autofocusMode;
+      set => PropertyUtil.Assign( ref m_autofocusMode, value, this );
+    }
 
     private RenderTexture Depth { get; set; }
     private ComputeShader DepthSampler;
@@ -29,19 +38,23 @@ namespace AGXUnity.Sensor
     private ComputeBuffer DepthSamplerBuffer;
     private Camera m_camera;
     private bool m_disposed = true;
+    private int m_generation;
     private float m_targetFocusDistance;
     private float m_autofocusPeriod = 0.1f;
     private float m_lastFocus = float.NegativeInfinity;
 
     [SerializeField]
     [Min( 0.0f )]
+    [Tooltip( "Minimum autofocus distance in meters, clamped to zero or greater." )]
     private float m_minimumFocusDistance = 0.1f;
+    /// <summary>Minimum autofocus distance in meters, clamped to zero or greater.</summary>
     public float MinimumFocusDistance
     {
       get => m_minimumFocusDistance;
-      set => PropertyUtil.Assign( ref m_minimumFocusDistance, value, this );
+      set => PropertyUtil.Assign( ref m_minimumFocusDistance, Mathf.Max( 0.0f, value ), this );
     }
 
+    /// <summary>Last measured focus distance in meters, bounded by Minimum Focus Distance.</summary>
     public float FocusDistance { get; private set; }
 
     internal void Activate( Camera cam, float initialFocusDistance )
@@ -50,13 +63,16 @@ namespace AGXUnity.Sensor
       FocusDistance = initialFocusDistance;
 
       if ( m_disposed ) {
+        ++m_generation;
+        m_lastFocus = float.NegativeInfinity;
+        m_targetFocusDistance = initialFocusDistance;
         var desc = new RenderTextureDescriptor( 256, 256 )
         {
           graphicsFormat = GraphicsFormat.None,
           depthStencilFormat = GraphicsFormat.D32_SFloat,
           msaaSamples = 1
         };
-        Depth = new RenderTexture( desc );
+        Depth = new RenderTexture( desc ) { name = "Camera autofocus depth", hideFlags = HideFlags.DontSave };
         Depth.Create();
 
         DepthSampler ??= Resources.Load<ComputeShader>( "Shaders/Compute/CameraAutofocusDistance" );
@@ -69,13 +85,14 @@ namespace AGXUnity.Sensor
 
     internal void Dispose()
     {
-      if ( m_disposed )
-        return;
-
       m_disposed = true;
+      ++m_generation;
       Depth?.Release();
+      CoreUtils.Destroy( Depth );
+      Depth = null;
       DepthSamplerBuffer?.Dispose();
       DepthSamplerBuffer = null;
+      m_camera = null;
     }
 
     internal void Update()
@@ -137,8 +154,9 @@ namespace AGXUnity.Sensor
         DepthSampler.SetVector( "ZBufferParams", zBufferParams );
         DepthSampler.Dispatch( DepthSamplerKernel, 1, 1, 1 );
 
+        int generation = m_generation;
         AsyncGPUReadback.Request( DepthSamplerBuffer, req => {
-          if ( req.hasError || m_disposed )
+          if ( req.hasError || m_disposed || generation != m_generation )
             return;
           m_targetFocusDistance = req.GetData<float>()[ 0 ];
         } );
@@ -153,7 +171,8 @@ namespace AGXUnity.Sensor
 
     protected override void NativeSync()
     {
-      Parent?.SynchronizeNative();
+      m_minimumFocusDistance = Mathf.Max( 0.0f, m_minimumFocusDistance );
+      Parent?.SynchronizeAutofocus();
     }
   }
 }

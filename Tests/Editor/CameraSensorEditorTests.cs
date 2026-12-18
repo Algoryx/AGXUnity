@@ -47,6 +47,21 @@ namespace AGXUnityTesting.Editor
     }
 
     [Test]
+    public void SerializedIlluminationAndAutofocusLimitsAreNormalized()
+    {
+      m_sensor.Illuminators.Add( new Illuminator() );
+      var serialized = new SerializedObject( m_sensor );
+      serialized.FindProperty( "m_illuminators.m_backing.Array.data[0].m_intensity" ).floatValue = -2;
+      serialized.FindProperty( "m_illuminators.m_backing.Array.data[0].m_flashDuration" ).floatValue = -3;
+      serialized.FindProperty( "m_lens.m_autofocuser.m_minimumFocusDistance" ).floatValue = -4;
+      serialized.ApplyModifiedProperties();
+      AGXUnity.ScriptComponent.SynchronizePendingNativeChanges();
+      Assert.That( m_sensor.Illuminators[ 0 ].Intensity, Is.Zero );
+      Assert.That( m_sensor.Illuminators[ 0 ].FlashDuration, Is.Zero );
+      Assert.That( m_sensor.Lens.MinimumFocusDistance, Is.Zero );
+    }
+
+    [Test]
     public void SerializedConfigurationSynchronizesUnityCameraWithoutNativeState()
     {
       var serializedSensor = new SerializedObject( m_sensor );

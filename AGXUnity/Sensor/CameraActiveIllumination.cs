@@ -18,10 +18,12 @@ namespace AGXUnity.Sensor
     private Type m_illuminatorType = Type.Spot;
 
     [SerializeField]
+    [Tooltip( "Linear light color; alpha is not used by native illumination." )]
     private Color m_color = Color.white;
 
     [SerializeField]
     [Min( 0.0f )]
+    [Tooltip( "Light intensity in lumens, clamped to zero or greater." )]
     private float m_intensity = 10.0f;
 
     private bool HasAngles => m_illuminatorType == Type.Spot;
@@ -33,6 +35,7 @@ namespace AGXUnity.Sensor
 
     [SerializeField]
     [Min( 0.0f )]
+    [Tooltip( "Flash decay duration in seconds, clamped to zero or greater. Zero disables illumination; positive infinity is continuous." )]
     private float m_flashDuration = Mathf.Infinity;
 
     [SerializeField]
@@ -49,30 +52,35 @@ namespace AGXUnity.Sensor
       set => PropertyUtil.Assign( ref m_attachment, value, this );
     }
 
+    /// <summary>Point or spot light type. Changing type replaces the owned native light.</summary>
     public Type IlluminatorType
     {
       get => m_illuminatorType;
       set => PropertyUtil.Assign( ref m_illuminatorType, value, this );
     }
 
+    /// <summary>Linear light color; alpha is not used by native illumination.</summary>
     public Color Color
     {
       get => m_color;
       set => PropertyUtil.Assign( ref m_color, value, this );
     }
 
+    /// <summary>Light intensity in lumens, clamped to zero or greater.</summary>
     public float Intensity
     {
       get => m_intensity;
       set => PropertyUtil.Assign( ref m_intensity, Mathf.Max( 0.0f, value ), this );
     }
 
+    /// <summary>Full inner and outer spot angles in degrees. Outer is clamped to [1, 179], inner to [0, outer]; unused by point lights.</summary>
     public Vector2 ConeAngles
     {
       get => m_coneAngles;
       set => PropertyUtil.Assign( ref m_coneAngles, value, this );
     }
 
+    /// <summary>Flash decay duration in seconds, clamped to zero or greater. Zero disables illumination; positive infinity is continuous.</summary>
     public float FlashDuration
     {
       get => m_flashDuration;
@@ -144,6 +152,10 @@ namespace AGXUnity.Sensor
 
     internal void SynchronizeConfiguration()
     {
+      m_intensity = Mathf.Max( 0.0f, m_intensity );
+      m_flashDuration = Mathf.Max( 0.0f, m_flashDuration );
+      m_coneAngles.y = Mathf.Clamp( m_coneAngles.y, 1.0f, 179.0f );
+      m_coneAngles.x = Mathf.Clamp( m_coneAngles.x, 0.0f, m_coneAngles.y );
       if ( Native != null && !NativeMatchesConfiguration ) {
         Parent?.SynchronizeNative();
         return;
@@ -169,8 +181,6 @@ namespace AGXUnity.Sensor
 
     protected override void NativeSync()
     {
-      m_coneAngles.y = Mathf.Clamp( m_coneAngles.y, 1.0f, 179.0f );
-      m_coneAngles.x = Mathf.Clamp( m_coneAngles.x, 0.0f, m_coneAngles.y );
       SynchronizeConfiguration();
     }
 
@@ -210,6 +220,7 @@ namespace AGXUnity.Sensor
       }
       if ( Native != null )
         CameraBackend.Instance.UnmapLight( Native );
+      Native?.Dispose();
       m_configuredAttachment = null;
       UnityLight = null;
     }

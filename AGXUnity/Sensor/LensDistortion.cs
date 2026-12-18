@@ -11,6 +11,7 @@ namespace AGXUnity.Sensor
     [SerializeField]
     [Tooltip( "Kannala-Brandt coefficients k1, k2, k3 and k4." )]
     private Vector4 m_coefficients = Vector4.zero;
+    /// <summary>Dimensionless Kannala-Brandt coefficients k1 through k4; zero still produces an equidistant fisheye projection.</summary>
     public Vector4 Coefficients
     {
       get => m_coefficients;
@@ -22,13 +23,17 @@ namespace AGXUnity.Sensor
 
     protected override void NativeSync() =>
       Native?.setCoefficients( Coefficients.x, Coefficients.y, Coefficients.z, Coefficients.w );
+
+    protected override void DisposeNative() => Native?.Dispose();
   }
 
   [Serializable]
   public class LensDistortionUsenkoDemmel : Subcomponent<CameraLens, agxSensor.LensDistortionUsenkoDemmel>, ILensDistortion
   {
     [SerializeField]
+    [Tooltip( "Dimensionless Usenko-Demmel double-sphere xi coefficient." )]
     private float m_xi = 0.0f;
+    /// <summary>Dimensionless Usenko-Demmel double-sphere xi coefficient.</summary>
     public float Xi
     {
       get => m_xi;
@@ -37,7 +42,9 @@ namespace AGXUnity.Sensor
 
     [SerializeField]
     [Range( 0.0f, 1.0f )]
+    [Tooltip( "Dimensionless Usenko-Demmel double-sphere alpha coefficient, clamped to [0, 1]." )]
     private float m_alpha = 0.0f;
+    /// <summary>Dimensionless Usenko-Demmel double-sphere alpha coefficient, clamped to [0, 1].</summary>
     public float Alpha
     {
       get => m_alpha;
@@ -52,6 +59,8 @@ namespace AGXUnity.Sensor
       m_alpha = Mathf.Clamp01( m_alpha );
       Native?.setCoefficients( Xi, Alpha );
     }
+
+    protected override void DisposeNative() => Native?.Dispose();
   }
 
   /// <summary>
@@ -65,6 +74,7 @@ namespace AGXUnity.Sensor
     [SerializeField]
     [Tooltip( "Linear floating point RGB directions, with negative Z forward. Enable Read/Write for native use." )]
     private Texture2D m_rayEnterDirections;
+    /// <summary>Linear readable floating-point RGB direction map in the AGX image frame, with negative Z forward. Null supplies no incoming directions.</summary>
     public Texture2D RayEnterDirections
     {
       get => m_rayEnterDirections;
@@ -74,6 +84,7 @@ namespace AGXUnity.Sensor
     [SerializeField]
     [Tooltip( "Linear floating point RG image positions indexed by octahedral direction. Enable Read/Write for native use." )]
     private Texture2D m_rayExitPositions;
+    /// <summary>Linear readable floating-point RG image-position map indexed by octahedral incoming direction. Null supplies no outgoing positions.</summary>
     public Texture2D RayExitPositions
     {
       get => m_rayExitPositions;
@@ -81,7 +92,9 @@ namespace AGXUnity.Sensor
     }
 
     [SerializeField]
+    [Tooltip( "Lower normalized image-position bound used to sample lookup maps." )]
     private Vector2 m_imagePositionDomainMin = new Vector2( -1.0f, -1.0f );
+    /// <summary>Lower normalized image-position bound used to sample lookup maps.</summary>
     public Vector2 ImagePositionDomainMin
     {
       get => m_imagePositionDomainMin;
@@ -89,7 +102,9 @@ namespace AGXUnity.Sensor
     }
 
     [SerializeField]
+    [Tooltip( "Upper normalized image-position bound used to sample lookup maps." )]
     private Vector2 m_imagePositionDomainMax = Vector2.one;
+    /// <summary>Upper normalized image-position bound used to sample lookup maps.</summary>
     public Vector2 ImagePositionDomainMax
     {
       get => m_imagePositionDomainMax;
@@ -200,6 +215,7 @@ namespace AGXUnity.Sensor
     {
       m_mapsSynchronized = false;
       ReleaseOwnedMaps();
+      Native?.Dispose();
     }
   }
 }
